@@ -28,3 +28,17 @@ mtime_ms = 1795878864783
 storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/f5ef7eb6-9816-4ce7-90d6-156b99983866/18ab9917-1f31-47b0-bba7-84d34b71e00f"
 storage_version_token = "1795878873338306"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "4rCxDkF_SqvmeYCwT9mea"
+uri = "file://generated-artifacts/Trackport-Android-test-APK.apk"
+type = "unspecified"
+title = "Trackport Android test APK"
+description = "Debug APK from the successful Android test workflow for commit c73ee0f. The APK archive and CRCs were verified."
+logical_id = "44ae738a-f2e0-43eb-9907-4eb1a47f97de"
+content_hash = "sha256:0a40b3228930272cbe8d068b55181c26a5dd0181f6f26903d65adb22c5f5b15a"
+size = 46044278
+mtime_ms = 1795913296711
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/44ae738a-f2e0-43eb-9907-4eb1a47f97de/517ac026-75d7-4618-a16c-b6dd532b75e4"
+storage_version_token = "1795913327634571"
+content_type = "application/octet-stream"
