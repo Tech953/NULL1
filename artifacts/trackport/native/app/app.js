@@ -339,6 +339,23 @@
     j.note = n;
     j.percent = p;
     updateRow(j);
+    updateNativeWork(n);
+  }
+  function setNativeWork(active, status) {
+    const bridge = window.TrackportAndroid;
+    if (!bridge || typeof bridge.setWorkActive !== "function") return true;
+    try {
+      return bridge.setWorkActive(active, status || "") !== false;
+    } catch {
+      return false;
+    }
+  }
+  function updateNativeWork(status) {
+    const bridge = window.TrackportAndroid;
+    if (!bridge || typeof bridge.updateWorkStatus !== "function") return;
+    try {
+      bridge.updateWorkStatus(status || "");
+    } catch {}
   }
   async function render(j, bitrate, signal) {
     step(j, j.file ? "Reading file…" : "Downloading full audio…");
@@ -391,11 +408,17 @@
   }
   el("run").onclick = async () => {
     if (active || closed) return;
+    const bitrate = Number(el("quality").value),
+      batch = jobs.filter(j => j.state === "queued" || j.state === "error");
+    if (!batch.length) return;
+    if (!setNativeWork(true, "Preparing exports…")) {
+      msg("queue-msg",
+        "Android could not start background protection. Keep Trackport open while exports run.");
+      return;
+    }
     active = true;
     controller = new AbortController();
-    const signal = controller.signal,
-      bitrate = Number(el("quality").value);
-    const batch = jobs.filter(j => j.state === "queued" || j.state === "error");
+    const signal = controller.signal;
     msg("queue-msg", "");
     el("stop").disabled = false;
     refresh();
@@ -417,6 +440,7 @@
       const stopped = signal.aborted;
       active = false;
       controller = null;
+      setNativeWork(false, "");
       refresh();
       const ready = jobs.filter(j => j.state === "ready").length;
       msg("queue-msg", (stopped ? "Stopped. " : "") + ready + " of " + jobs.length +
@@ -432,6 +456,11 @@
     if (active || zipping) return;
     const ready = jobs.filter(j => j.state === "ready");
     if (!ready.length) return;
+    if (!setNativeWork(true, "Preparing ZIP for transfer…")) {
+      msg("queue-msg",
+        "Android could not start background protection. Keep Trackport open while the ZIP is prepared.");
+      return;
+    }
     zipping = true;
     refresh();
     msg("queue-msg", "Preparing " + ready.length + " MP3" + (ready.length === 1 ? "" : "s") +
@@ -447,6 +476,7 @@
       msg("queue-msg", e.message);
     } finally {
       zipping = false;
+      setNativeWork(false, "");
       refresh();
     }
   };

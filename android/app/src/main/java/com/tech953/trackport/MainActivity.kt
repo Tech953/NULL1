@@ -3,8 +3,10 @@ package com.tech953.trackport
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -191,6 +193,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun setWebViewPriorityForWork(active: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        mainHandler.post {
+            if (::webView.isInitialized && !isDestroyed) {
+                webView.setRendererPriorityPolicy(
+                    WebView.RENDERER_PRIORITY_BOUND,
+                    !active,
+                )
+            }
+        }
+    }
+
     private fun copyAssetFolder(assetPath: String, target: File) {
         val assetFile = try {
             assets.open(assetPath)
@@ -248,6 +262,48 @@ class MainActivity : Activity() {
         fun setPreference(key: String, value: String) {
             if (key !in allowedKeys) return
             preferences.edit().putString(key, value).apply()
+        }
+
+        @JavascriptInterface
+        fun setWorkActive(active: Boolean, status: String): Boolean {
+            return if (active) {
+                val started = DownloadKeepAliveService.start(applicationContext, status)
+                if (started) {
+                    setWebViewPriorityForWork(true)
+                    requestNotificationPermissionIfNeeded()
+                }
+                started
+            } else {
+                DownloadKeepAliveService.stop(applicationContext)
+                setWebViewPriorityForWork(false)
+                true
+            }
+        }
+
+        @JavascriptInterface
+        fun updateWorkStatus(status: String) {
+            DownloadKeepAliveService.update(applicationContext, status)
+        }
+
+        private fun requestNotificationPermissionIfNeeded() {
+            if (
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            val preferences = getSharedPreferences("trackport-android", MODE_PRIVATE)
+            if (preferences.getBoolean("notification-prompted", false)) return
+            preferences.edit().putBoolean("notification-prompted", true).apply()
+            mainHandler.post {
+                if (!isFinishing && !isDestroyed) {
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                        REQUEST_NOTIFICATIONS,
+                    )
+                }
+            }
         }
 
         @JavascriptInterface
@@ -366,5 +422,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_AUDIO = 4101
         private const val REQUEST_EXPORT = 4102
+        private const val REQUEST_NOTIFICATIONS = 4103
     }
 }
