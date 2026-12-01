@@ -350,6 +350,28 @@ class TrackportServerTests(unittest.TestCase):
             finally:
                 server.stop_server()
 
+    def test_tor_check_requires_socks5h_proxy_and_confirms_tor(self):
+        cache = Path(tempfile.gettempdir())
+        with self.assertRaises(server.RequestProblem):
+            server.check_tor(None, cache)
+        with self.assertRaises(server.RequestProblem):
+            server.check_tor({"url": "socks5://127.0.0.1:9050"}, cache)
+        tor = {"url": "socks5h://127.0.0.1:9050"}
+        with patch.object(
+            server, "_read_small_response", return_value=b'{"IsTor":true,"IP":"203.0.113.9"}'
+        ) as fetch:
+            self.assertEqual(
+                server.check_tor(tor, cache), "Tor confirmed · exit address 203.0.113.9"
+            )
+            self.assertEqual(fetch.call_args.args[0], server.TOR_CHECK_URL)
+            self.assertIs(fetch.call_args.args[1], tor)
+        with patch.object(
+            server, "_read_small_response", return_value=b'{"IsTor":false,"IP":"198.51.100.4"}'
+        ):
+            with self.assertRaises(server.RequestProblem) as caught:
+                server.check_tor(tor, cache)
+            self.assertEqual(caught.exception.status, 502)
+
 
 if __name__ == "__main__":
     unittest.main()

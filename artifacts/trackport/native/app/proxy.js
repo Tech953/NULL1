@@ -165,8 +165,29 @@ const Proxy = (() => {
     return { ms, detail };
   }
 
+  /* Orbot's default SOCKS port. socks5h sends site-name lookups through
+     Tor too, so the network provider does not see which sites are looked up. */
+  const TOR_URL = "socks5h://127.0.0.1:9050";
+  const TOR_CHECK_URL = "https://check.torproject.org/api/ip";
+
+  function useTor() {
+    return save({ enabled: true, url: TOR_URL, username: "", password: "" });
+  }
+
+  /* Asks the local server to confirm, through the proxy, that traffic leaves
+     through Tor. The server refuses to run it without the proxy. */
+  async function checkTor(signal) {
+    if (!current.enabled) throw Error("Turn on the Tor proxy first.");
+    const r = await Transfer.webFetch("/api/tor-check", TOR_CHECK_URL, signal);
+    return (await r.text()).slice(0, 120);
+  }
+
   return {
     load,
+    useTor,
+    checkTor,
+    torAvailable: LOCAL_FILTERS_AVAILABLE,
+    torUrl: TOR_URL,
     save,
     validUrl,
     validCredentials,

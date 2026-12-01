@@ -407,6 +407,44 @@ def _fetch_to_file(
         session.close()
 
 
+TOR_CHECK_URL = "https://check.torproject.org/api/ip"
+
+
+def check_tor(
+    proxy: dict[str, str] | None,
+    cache_dir: Path,
+    local_filters: dict[str, set[str]] | None = None,
+) -> str:
+    """Confirms that traffic sent through the configured proxy leaves
+    through the Tor network. It never runs without a proxy, so a missing or
+    broken Orbot connection fails instead of revealing the direct address."""
+    if not proxy:
+        raise RequestProblem(400, "Bad Request", "Turn on the Tor proxy first.")
+    if urlsplit(proxy["url"]).scheme != "socks5h":
+        raise RequestProblem(
+            400,
+            "Bad Request",
+            "Use a socks5h:// proxy for Tor so site lookups also go through Tor.",
+        )
+    body = _read_small_response(
+        TOR_CHECK_URL, proxy, cache_dir, 4096, local_filters=local_filters
+    )
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RequestProblem(502, "Bad Gateway", "The Tor check returned an unreadable reply.")
+    if not isinstance(data, dict) or data.get("IsTor") is not True:
+        raise RequestProblem(
+            502,
+            "Bad Gateway",
+            "The proxy works, but traffic is not leaving through Tor.",
+        )
+    address = data.get("IP")
+    if isinstance(address, str) and len(address) <= 64:
+        return f"Tor confirmed · exit address {address}"
+    return "Tor confirmed"
+
+
 def _read_small_response(
     value: str,
     proxy: dict[str, str] | None,
@@ -693,6 +731,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                 if self.path not in {
                     "/api/catalog",
                     "/api/proxy-test",
+                    "/api/tor-check",
                     "/api/youtube-search",
                     "/api/audio",
                 }:
@@ -737,6 +776,11 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         "OK",
                         f"Proxy OK · {round((time.monotonic() - started) * 1000)} ms",
                     )
+                    return
+
+                if self.path == "/api/tor-check":
+                    result = check_tor(proxy, cache_dir, local_filters)
+                    self._message(200, "OK", result)
                     return
 
                 if self.path == "/api/catalog":

@@ -671,6 +671,30 @@
       proxyEls.test.disabled = false;
     }
   };
+  const torUse = el("tor-use"), torCheck = el("tor-check");
+  if (Proxy.torAvailable) {
+    torUse.hidden = false;
+    torCheck.hidden = false;
+    el("tor-hint").hidden = false;
+  }
+  torUse.onclick = () => {
+    Proxy.useTor();
+    showProxy();
+    msg("proxy-msg", "Tor proxy saved. Start Orbot, then tap Check Tor.");
+  };
+  torCheck.onclick = async () => {
+    if (!saveProxy()) return;
+    torCheck.disabled = true;
+    msg("proxy-msg", "Checking Tor…");
+    try {
+      msg("proxy-msg", await Proxy.checkTor());
+    } catch (e) {
+      msg("proxy-msg", "Tor check failed: " + (e.message ||
+        "Could not reach Orbot. Start Orbot and try again."));
+    } finally {
+      torCheck.disabled = false;
+    }
+  };
   showProxy();
   refresh();
 })();

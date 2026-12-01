@@ -913,3 +913,13 @@ dialog p+p {
 
 .source-link { font-size: .8rem; }
 .purchase-link { margin-left: .85rem; }
+
+.proxy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px
+}
+
+.proxy-actions button[hidden] {
+  display: none
+}
