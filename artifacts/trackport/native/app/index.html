@@ -149,11 +149,12 @@
             id="proxy-pass" type="password" autocomplete="off">
           <div class="proxy-actions">
             <button id="proxy-test" class="secondary" type="button">Test proxy</button>
+            <button id="orbot-open" class="secondary" type="button" hidden>Install Orbot</button>
             <button id="tor-use" class="secondary" type="button" hidden>Use Tor (Orbot)</button>
             <button id="tor-check" class="secondary" type="button" hidden>Check Tor</button>
           </div>
-          <p id="tor-hint" class="hint" hidden>Tor hides your network address for free. Install Orbot, start it, then tap
-            Use Tor. Trackport stops with an error if Orbot is not running; it never falls back to a direct connection.
+          <p id="tor-hint" class="hint" hidden>Tor hides your network address for free. Tap Install Orbot to get the free
+            Orbot app from the store, start it, then tap Use Tor. Trackport stops with an error if Orbot is not running; it never falls back to a direct connection.
             Downloads are slower, and YouTube may refuse some Tor connections.</p>
           <p id="proxy-msg" role="status" class="feedback" hidden></p>
           <p class="hint">When enabled, catalog lookups, YouTube searches and audio downloads go through this proxy.

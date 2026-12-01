@@ -25,6 +25,8 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.Executors
 
+private const val ORBOT_PACKAGE = "org.torproject.android"
+
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var loadingView: TextView
@@ -264,6 +266,48 @@ class MainActivity : Activity() {
         fun setPreference(key: String, value: String) {
             if (key !in allowedKeys) return
             preferences.edit().putString(key, value).apply()
+        }
+
+        /* Orbot is the free Tor app. The package name and store addresses are
+           fixed here, so the web page can only ask to install or open Orbot,
+           never to open an arbitrary link. Android always asks the user to
+           confirm the install in the store. */
+        @JavascriptInterface
+        fun orbotInstalled(): Boolean {
+            return packageManager.getLaunchIntentForPackage(ORBOT_PACKAGE) != null
+        }
+
+        @JavascriptInterface
+        fun openOrbot(): String {
+            val launch = packageManager.getLaunchIntentForPackage(ORBOT_PACKAGE)
+            val intents = if (launch != null) {
+                listOf(launch)
+            } else {
+                listOf(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$ORBOT_PACKAGE")),
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=$ORBOT_PACKAGE"),
+                    ),
+                )
+            }
+            for (intent in intents) {
+                if (intent.resolveActivity(packageManager) == null) continue
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runOnUiThread {
+                    try {
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Could not open Orbot or the app store.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                return if (launch != null) "opened" else "store"
+            }
+            return "unavailable"
         }
 
         @JavascriptInterface

@@ -677,6 +677,26 @@
     torCheck.hidden = false;
     el("tor-hint").hidden = false;
   }
+  const orbotOpen = el("orbot-open"), bridge = window.TrackportAndroid;
+  function showOrbotButton() {
+    if (!bridge || typeof bridge.orbotInstalled !== "function") return;
+    orbotOpen.hidden = false;
+    orbotOpen.textContent = bridge.orbotInstalled() ? "Open Orbot" : "Install Orbot";
+  }
+  orbotOpen.onclick = () => {
+    const result = bridge.openOrbot();
+    if (result === "store") {
+      msg("proxy-msg", "Install Orbot from the store, start it, then come back and tap Use Tor.");
+    } else if (result === "opened") {
+      msg("proxy-msg", "Start Tor in Orbot, then come back and tap Check Tor.");
+    } else {
+      msg("proxy-msg", "No app store was found. Install Orbot from orbot.app or F-Droid.");
+    }
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) showOrbotButton();
+  });
+  showOrbotButton();
   torUse.onclick = () => {
     Proxy.useTor();
     showProxy();
