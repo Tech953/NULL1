@@ -561,6 +561,47 @@ a {
   flex: 0 0 auto
 }
 
+.playlist-preview {
+  margin-top: 14px
+}
+
+.playlist-preview .alt-head {
+  margin-bottom: 10px
+}
+
+.playlist-preview .alt-head h3 {
+  min-width: 0;
+  overflow-wrap: anywhere
+}
+
+.playlist-select-label {
+  display: block;
+  margin: 12px 0;
+  font-size: .82rem;
+  font-weight: 650
+}
+
+.playlist-select-label select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border: 1px solid #bbc5b7;
+  border-radius: 5px;
+  background: #fffefa;
+  color: var(--ink)
+}
+
+.playlist-preview .alt-results {
+  max-height: 360px;
+  overflow-y: auto
+}
+
+.playlist-preview .alt-result > div {
+  min-width: 0;
+  overflow-wrap: anywhere
+}
+
 .text-btn {
   background: transparent;
   color: var(--green);

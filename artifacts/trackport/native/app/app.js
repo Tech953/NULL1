@@ -62,10 +62,10 @@
     b.onclick = () => tab(b.dataset.tab);
     b.onkeydown = e => {
       const j = {
-        ArrowLeft: (i + 2) % 3,
-        ArrowRight: (i + 1) % 3,
+        ArrowLeft: (i + tabs.length - 1) % tabs.length,
+        ArrowRight: (i + 1) % tabs.length,
         Home: 0,
-        End: 2
+        End: tabs.length - 1
       } [e.key];
       if (j !== undefined) {
         e.preventDefault();
@@ -91,11 +91,14 @@
     el("ref-provider").textContent = r.provider;
     el("ref-title").textContent = r.title || "Song reference";
     el("ref-artist").textContent = r.artist || "";
-    el("ref-open").href = r.url;
+    el("ref-open").href = r.url || "";
+    el("ref-open").hidden = !r.url;
     el("apple-purchase-help").hidden = r.provider !== "Apple Music";
     el("ref-open").textContent = "Open in " + r.provider + " ↗";
     el("ref-note").textContent = r.unavailable ?
       "The catalog lookup was unavailable. You can still attach the full recording and use its own tags." :
+      r.provider.endsWith("playlist file") ?
+      "Playlist metadata only. Attach audio you have or review an alternate source." :
       "Attach the full recording you want to export.";
   }
   el("clear-ref").onclick = () => setReference(null);
@@ -124,6 +127,86 @@
         el("lookup").disabled = false;
       }
     }
+  };
+
+  let importedPlaylist = null;
+
+  function renderPlaylist() {
+    const playlist = importedPlaylist?.playlists[Number(el("playlist-select").value) || 0],
+      list = el("playlist-tracks");
+    list.textContent = "";
+    if (!playlist) {
+      msg("playlist-msg", "No tracks were found in this playlist.");
+      return;
+    }
+    const count = playlist.tracks.length;
+    msg("playlist-msg", count + (count === 1 ? " track. " : " tracks. ") +
+      "Choose one to attach audio or review an alternate source.");
+    playlist.tracks.forEach((track, index) => {
+      const row = element("li", "alt-result"),
+        details = element("div"),
+        title = element("div", "alt-result-title", track.title),
+        metaParts = [track.artist, track.album, track.duration ? duration(track.duration) : ""]
+          .filter(Boolean),
+        meta = element("span", "alt-result-meta", metaParts.join(" · ") || "Track details imported");
+      details.append(title, meta);
+      const choose = button("Use track", "secondary", () => {
+        setReference({
+          provider: importedPlaylist.provider,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          duration: track.duration,
+          url: ""
+        });
+        tab("ref");
+        el("youtube-search").focus();
+      });
+      choose.setAttribute("aria-label", "Use track " + (index + 1) + ": " + track.title);
+      row.append(details, choose);
+      list.append(row);
+    });
+  }
+
+  el("playlist-choose").onclick = () => {
+    el("playlist-picker").value = "";
+    el("playlist-picker").click();
+  };
+  el("playlist-picker").onchange = async () => {
+    const file = el("playlist-picker").files?.[0];
+    if (!file) return;
+    msg("playlist-error", "");
+    if (file.size > TrackportPlaylist.MAX_FILE_BYTES) {
+      msg("playlist-error", "Playlist files must be 5 MiB or smaller.");
+      return;
+    }
+    try {
+      const parsed = TrackportPlaylist.parse(file.name, await file.text());
+      importedPlaylist = parsed;
+      el("playlist-name").textContent = file.name;
+      const selector = el("playlist-select");
+      selector.textContent = "";
+      parsed.playlists.forEach((playlist, index) => {
+        const option = element("option", "", playlist.name || "Playlist " + (index + 1));
+        option.value = String(index);
+        selector.append(option);
+      });
+      el("playlist-select-label").hidden = parsed.playlists.length < 2;
+      el("playlist-preview").hidden = false;
+      renderPlaylist();
+    } catch (err) {
+      importedPlaylist = null;
+      el("playlist-preview").hidden = true;
+      msg("playlist-error", err.message || "Could not read this playlist file.");
+    }
+  };
+  el("playlist-select").onchange = renderPlaylist;
+  el("clear-playlist").onclick = () => {
+    importedPlaylist = null;
+    el("playlist-picker").value = "";
+    el("playlist-preview").hidden = true;
+    el("playlist-tracks").textContent = "";
+    msg("playlist-error", "");
   };
 
   function renderYouTubeResults(matches, track) {
