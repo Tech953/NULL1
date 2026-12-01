@@ -372,6 +372,78 @@ class TrackportServerTests(unittest.TestCase):
                 server.check_tor(tor, cache)
             self.assertEqual(caught.exception.status, 502)
 
+    def test_playlist_links_accept_only_public_playlist_forms(self):
+        self.assertEqual(
+            server.playlist_link("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=x"),
+            ("spotify", "37i9dQZF1DXcBWIGoYBM5M"),
+        )
+        self.assertEqual(
+            server.playlist_link(
+                "https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb"
+            ),
+            ("apple", "us/playlist/pl.f4d106fed2bd41149aaacabb233eb5eb"),
+        )
+        self.assertEqual(
+            server.playlist_link("https://www.youtube.com/watch?v=abcdefghijk&list=PLabcdefghij12"),
+            ("youtube", "PLabcdefghij12"),
+        )
+        for bad in [
+            "http://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+            "https://open.spotify.com/track/37i9dQZF1DXcBWIGoYBM5M",
+            "https://music.apple.com/us/album/x/123",
+            "https://evil.example/playlist?list=PLabcdefghij12",
+            "https://www.youtube.com/playlist?list=PL1&list=PL2xxxxxxxx",
+        ]:
+            with self.assertRaises(server.RequestProblem):
+                server.playlist_link(bad)
+
+    def test_playlist_pages_are_parsed_into_track_details(self):
+        spotify = (
+            b'<script id="__NEXT_DATA__" type="application/json">'
+            b'{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Mix","trackList":'
+            b'[{"title":"Song","subtitle":"Artist","duration":224877}]}}}}}}</script>'
+        )
+        self.assertEqual(
+            server._spotify_playlist(spotify),
+            {"name": "Mix", "tracks": [{"title": "Song", "artist": "Artist", "album": "", "duration": 225}]},
+        )
+        apple = (
+            b'<script type="application/json" id="serialized-server-data">'
+            b'{"data":[{"data":{"sections":['
+            b'{"itemKind":"containerDetailHeaderLockup","items":[{"title":"Hits","trackCount":120}]},'
+            b'{"itemKind":"trackLockup","items":[{"title":"Song","duration":224877,'
+            b'"subtitleLinks":[{"title":"A"},{"title":"B"}],"tertiaryLinks":[{"title":"Single"}]}]}'
+            b']}}]}</script>'
+        )
+        parsed = server._apple_playlist(apple)
+        self.assertEqual(parsed["name"], "Hits")
+        self.assertEqual(parsed["total"], 120)
+        self.assertEqual(
+            parsed["tracks"], [{"title": "Song", "artist": "A, B", "album": "Single", "duration": 225}]
+        )
+
+    def test_playlist_link_respects_category_filter_and_proxy(self):
+        filters = {"categories": {"youtube", "audio"}, "blocked_domains": set()}
+        with self.assertRaises(server.RequestProblem) as caught:
+            server.read_playlist_link(
+                "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", None, Path("."), filters
+            )
+        self.assertEqual(caught.exception.status, 403)
+        proxy = {"url": "socks5h://127.0.0.1:9050"}
+        page = Path(tempfile.mkdtemp()) / "page"
+        page.write_bytes(
+            b'<script id="__NEXT_DATA__" type="application/json">'
+            b'{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Mix","trackList":'
+            b'[{"title":"Song","subtitle":"Artist","duration":1000}]}}}}}}</script>'
+        )
+        with patch.object(server, "_fetch_to_file", return_value=(page, 1)) as fetch:
+            body = server.read_playlist_link(
+                "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", proxy, Path(".")
+            )
+        self.assertEqual(fetch.call_args.args[0], "https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M")
+        self.assertIs(fetch.call_args.args[1], proxy)
+        self.assertIn(b'"Spotify playlist link"', body)
+
 
 if __name__ == "__main__":
     unittest.main()

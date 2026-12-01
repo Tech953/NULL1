@@ -44,7 +44,7 @@
           <button id="ref-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="ref-pane"
             data-tab="ref">Track link</button>
           <button id="playlist-tab" role="tab" aria-selected="false" tabindex="-1"
-            aria-controls="playlist-pane" data-tab="playlist">Playlist file</button>
+            aria-controls="playlist-pane" data-tab="playlist">Playlist</button>
         </div>
         <div id="files-pane" class="pane" role="tabpanel" aria-labelledby="files-tab">
           <div id="drop" class="drop"><span class="file-glyph" aria-hidden="true">♫</span><strong>Drop
@@ -89,6 +89,14 @@
           </div>
         </div>
         <div id="playlist-pane" class="pane" role="tabpanel" aria-labelledby="playlist-tab" hidden>
+          <form id="playlist-link-form" class="playlist-link-form" hidden>
+            <label for="playlist-link">Playlist link</label>
+            <input id="playlist-link" type="text" inputmode="url" autocomplete="off"
+              placeholder="Spotify, Apple Music or YouTube playlist link">
+            <p class="hint">Public playlists only. The link is read on this device through your proxy or Tor when
+              enabled. Shared Spotify and Apple Music pages list up to 100 tracks.</p>
+            <button id="playlist-link-load" class="primary">Load playlist</button>
+          </form>
           <div id="playlist-drop" class="drop">
             <span class="file-glyph" aria-hidden="true">♫</span>
             <strong>Import a playlist file</strong>
@@ -108,7 +116,7 @@
             <p id="playlist-msg" class="hint" role="status"></p>
             <ul id="playlist-tracks" class="alt-results"></ul>
           </section>
-          <p class="hint">This imports track details only. Choose each track to attach audio you have or review an alternate source. Apple Music and Spotify streams are not downloaded.</p>
+          <p class="hint">Links and files import track details only. Choose each track to attach audio you have or review an alternate source. Apple Music and Spotify streams are not downloaded.</p>
           <p id="playlist-error" class="feedback" role="status" hidden></p>
         </div>
         <input id="picker" type="file"
@@ -210,6 +218,8 @@
     <p>Paste a shared song link or Spotify track URI. Apple Music and Spotify supply track details.
       You can also search for a YouTube alternative and choose a result yourself. Apple Music and Spotify
       streams remain metadata-only; subscription offline downloads play inside their respective apps.</p>
+    <h3>Playlist links</h3>
+    <p>On Android, paste a public Spotify, Apple Music or YouTube playlist link in the Playlist tab. Trackport reads the track list on this device, through your proxy or Tor when enabled. Shared Spotify and Apple Music pages list up to 100 tracks; import a playlist file for longer playlists. Private playlists are not supported.</p>
     <h3>Import a playlist file</h3>
     <p>Choose a Spotify CSV export, Apple Music library/playlist XML export, or M3U file. Track details are parsed on this device and are not uploaded. Use tracks one at a time to attach audio you have or review an alternate source; the import does not fetch provider audio or automatically choose matches.</p>
     <h3>Formats and storage</h3>

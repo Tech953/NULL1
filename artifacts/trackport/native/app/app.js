@@ -97,7 +97,7 @@
     el("ref-open").textContent = "Open in " + r.provider + " ↗";
     el("ref-note").textContent = r.unavailable ?
       "The catalog lookup was unavailable. You can still attach the full recording and use its own tags." :
-      r.provider.endsWith("playlist file") ?
+      /playlist (file|link)$/.test(r.provider) ?
       "Playlist metadata only. Attach audio you have or review an alternate source." :
       "Attach the full recording you want to export.";
   }
@@ -129,7 +129,7 @@
     }
   };
 
-  let importedPlaylist = null;
+  let importedPlaylist = null, importedPlaylistNote = "";
 
   function renderPlaylist() {
     const playlist = importedPlaylist?.playlists[Number(el("playlist-select").value) || 0],
@@ -141,6 +141,7 @@
     }
     const count = playlist.tracks.length;
     msg("playlist-msg", count + (count === 1 ? " track. " : " tracks. ") +
+      (importedPlaylistNote ? importedPlaylistNote + " " : "") +
       "Choose one to attach audio or review an alternate source.");
     playlist.tracks.forEach((track, index) => {
       const row = element("li", "alt-result"),
@@ -168,6 +169,64 @@
     });
   }
 
+  function showImportedPlaylist(parsed, heading, note = "") {
+    importedPlaylist = parsed;
+    importedPlaylistNote = note;
+    el("playlist-name").textContent = heading;
+    const selector = el("playlist-select");
+    selector.textContent = "";
+    parsed.playlists.forEach((playlist, index) => {
+      const option = element("option", "", playlist.name || "Playlist " + (index + 1));
+      option.value = String(index);
+      selector.append(option);
+    });
+    el("playlist-select-label").hidden = parsed.playlists.length < 2;
+    el("playlist-preview").hidden = false;
+    renderPlaylist();
+  }
+
+  /* Playlist links are read by the on-device server through the configured
+     proxy or Tor. Only the Android server has this action. */
+  const playlistLinkForm = el("playlist-link-form");
+  let playlistLinkTask = null;
+  if (window.TrackportAndroid) playlistLinkForm.hidden = false;
+  playlistLinkForm.onsubmit = async e => {
+    e.preventDefault();
+    const value = el("playlist-link").value.trim();
+    msg("playlist-error", "");
+    if (!value) {
+      msg("playlist-error", "Paste a public Spotify, Apple Music or YouTube playlist link.");
+      return;
+    }
+    if (playlistLinkTask) playlistLinkTask.abort();
+    const task = new AbortController(), submit = el("playlist-link-load");
+    playlistLinkTask = task;
+    submit.disabled = true;
+    submit.textContent = "Loading…";
+    try {
+      const r = await Transfer.webFetch("/api/playlist-link", value, task.signal);
+      const parsed = await r.json();
+      if (!parsed || !Array.isArray(parsed.playlists) || !parsed.playlists.length) {
+        throw Error("No tracks were found. Check that the playlist is public.");
+      }
+      if (playlistLinkTask === task) {
+        showImportedPlaylist(parsed, parsed.playlists[0].name || parsed.provider, parsed.note || "");
+      }
+    } catch (err) {
+      if (!task.signal.aborted) {
+        importedPlaylist = null;
+        el("playlist-preview").hidden = true;
+        msg("playlist-error", err.message || "Could not read this playlist link.");
+      }
+    } finally {
+      if (playlistLinkTask === task) {
+        playlistLinkTask = null;
+        submit.disabled = false;
+        submit.textContent = "Load playlist";
+      }
+    }
+  };
+
   el("playlist-choose").onclick = () => {
     el("playlist-picker").value = "";
     el("playlist-picker").click();
@@ -181,19 +240,7 @@
       return;
     }
     try {
-      const parsed = TrackportPlaylist.parse(file.name, await file.text());
-      importedPlaylist = parsed;
-      el("playlist-name").textContent = file.name;
-      const selector = el("playlist-select");
-      selector.textContent = "";
-      parsed.playlists.forEach((playlist, index) => {
-        const option = element("option", "", playlist.name || "Playlist " + (index + 1));
-        option.value = String(index);
-        selector.append(option);
-      });
-      el("playlist-select-label").hidden = parsed.playlists.length < 2;
-      el("playlist-preview").hidden = false;
-      renderPlaylist();
+      showImportedPlaylist(TrackportPlaylist.parse(file.name, await file.text()), file.name);
     } catch (err) {
       importedPlaylist = null;
       el("playlist-preview").hidden = true;
@@ -203,6 +250,7 @@
   el("playlist-select").onchange = renderPlaylist;
   el("clear-playlist").onclick = () => {
     importedPlaylist = null;
+    importedPlaylistNote = "";
     el("playlist-picker").value = "";
     el("playlist-preview").hidden = true;
     el("playlist-tracks").textContent = "";

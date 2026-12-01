@@ -10,7 +10,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 AUDIO_LIMIT = 256 * 1024 * 1024
 CATALOG_LIMIT = 1024 * 1024
@@ -539,6 +539,232 @@ def search_youtube(
         raise RequestProblem(502, "YouTube Search Failed", message)
 
 
+PLAYLIST_PAGE_LIMIT = 6 * 1024 * 1024
+PLAYLIST_MAX_TRACKS = 5000
+SPOTIFY_PLAYLIST = re.compile(
+    r"^https://open\.spotify\.com/(?:intl-[a-z]{2}(?:-[A-Za-z]{2})?/)?playlist/"
+    r"([A-Za-z0-9]{22})/?(?:\?[^#]*)?$"
+)
+APPLE_PLAYLIST = re.compile(
+    r"^https://music\.apple\.com/([a-z]{2})/playlist/(?:[^/?#]{1,200}/)?"
+    r"(pl\.(?:u-)?[A-Za-z0-9]{8,64})/?(?:\?[^#]*)?$"
+)
+YOUTUBE_PLAYLIST_HOSTS = {"www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com"}
+YOUTUBE_PLAYLIST_ID = re.compile(r"^[A-Za-z0-9_-]{10,64}$")
+BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.8",
+}
+
+
+def playlist_link(value: str) -> tuple[str, str]:
+    """Maps a public playlist link to (provider, id). Only exact shared
+    playlist link forms are accepted; anything else is rejected."""
+    if not _clean_https_url(value) or len(value) > 2048:
+        raise RequestProblem(400, "Bad Request", "Paste a public playlist link.")
+    match = SPOTIFY_PLAYLIST.fullmatch(value)
+    if match:
+        return "spotify", match.group(1)
+    match = APPLE_PLAYLIST.fullmatch(value)
+    if match:
+        return "apple", f"{match.group(1)}/playlist/{match.group(2)}"
+    parts = urlsplit(value)
+    if (parts.hostname or "").lower() in YOUTUBE_PLAYLIST_HOSTS and parts.path in {
+        "/playlist",
+        "/watch",
+    }:
+        ids = parse_qs(parts.query).get("list") or []
+        if len(ids) == 1 and YOUTUBE_PLAYLIST_ID.fullmatch(ids[0]):
+            return "youtube", ids[0]
+    raise RequestProblem(
+        400,
+        "Bad Request",
+        "Paste a public Spotify, Apple Music or YouTube playlist link.",
+    )
+
+
+def _text(value) -> str:
+    return value.strip()[:300] if isinstance(value, str) else ""
+
+
+def _seconds(milliseconds) -> int:
+    if isinstance(milliseconds, (int, float)) and 0 < milliseconds < 86_400_000:
+        return round(milliseconds / 1000)
+    return 0
+
+
+def _embedded_json(page: bytes, pattern: str):
+    match = re.search(pattern.encode(), page, re.S)
+    if not match:
+        raise ValueError("missing data")
+    return json.loads(match.group(1).decode("utf-8"))
+
+
+def _spotify_playlist(page: bytes) -> dict:
+    data = _embedded_json(
+        page, r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>'
+    )
+    entity = data["props"]["pageProps"]["state"]["data"]["entity"]
+    tracks = []
+    for item in entity.get("trackList") or []:
+        title = _text(item.get("title"))
+        if title:
+            tracks.append(
+                {
+                    "title": title,
+                    "artist": _text(item.get("subtitle")),
+                    "album": "",
+                    "duration": _seconds(item.get("duration")),
+                }
+            )
+    return {"name": _text(entity.get("name")) or "Spotify playlist", "tracks": tracks}
+
+
+def _apple_playlist(page: bytes) -> dict:
+    data = _embedded_json(page, r'id="serialized-server-data"[^>]*>(.*?)</script>')
+    sections = data["data"][0]["data"]["sections"]
+    name, total, tracks = "", 0, []
+    for section in sections:
+        items = section.get("items") or []
+        if section.get("itemKind") == "containerDetailHeaderLockup" and items:
+            name = _text(items[0].get("title"))
+            total = items[0].get("trackCount") if isinstance(items[0].get("trackCount"), int) else 0
+        if section.get("itemKind") != "trackLockup":
+            continue
+        for item in items:
+            title = _text(item.get("title"))
+            if not title:
+                continue
+            artists = [_text(link.get("title")) for link in item.get("subtitleLinks") or []]
+            albums = [_text(link.get("title")) for link in item.get("tertiaryLinks") or []]
+            tracks.append(
+                {
+                    "title": title,
+                    "artist": ", ".join(artist for artist in artists if artist),
+                    "album": albums[0] if albums else "",
+                    "duration": _seconds(item.get("duration")),
+                }
+            )
+    return {"name": name or "Apple Music playlist", "tracks": tracks, "total": total}
+
+
+def _youtube_playlist(playlist_id: str, proxy, filters) -> dict:
+    _require_youtube_domains_allowed(filters)
+    try:
+        from yt_dlp import YoutubeDL
+
+        options = _yt_dlp_options(proxy)
+        options.update(
+            {"extract_flat": True, "noplaylist": False, "playlistend": PLAYLIST_MAX_TRACKS}
+        )
+        with YoutubeDL(options) as ytdlp:
+            result = ytdlp.extract_info(
+                "https://www.youtube.com/playlist?list=" + playlist_id, download=False
+            )
+    except ImportError as error:
+        raise RequestProblem(
+            503,
+            "yt-dlp Required",
+            "yt-dlp is not available in this app. Rebuild or reinstall Trackport.",
+        ) from error
+    except Exception:
+        raise RequestProblem(
+            502,
+            "Playlist Unavailable",
+            "Could not read this YouTube playlist through the configured proxy. No direct fallback was attempted."
+            if proxy
+            else "Could not read this YouTube playlist. Check that it is public.",
+        )
+    tracks = []
+    for entry in (result or {}).get("entries") or []:
+        title = _text(entry.get("title"))
+        if not title or title in {"[Private video]", "[Deleted video]"}:
+            continue
+        channel = _text(entry.get("channel") or entry.get("uploader"))
+        duration = entry.get("duration")
+        tracks.append(
+            {
+                "title": title,
+                "artist": channel,
+                "album": "",
+                "duration": round(duration) if isinstance(duration, (int, float)) and duration > 0 else 0,
+            }
+        )
+    return {"name": _text((result or {}).get("title")) or "YouTube playlist", "tracks": tracks}
+
+
+def read_playlist_link(
+    value: str,
+    proxy: dict[str, str] | None,
+    cache_dir: Path,
+    local_filters: dict[str, set[str]] | None = None,
+) -> bytes:
+    """Reads track details (never audio) from a public playlist link. The
+    request runs here, through the configured proxy, never in the page."""
+    filters = local_filters or {
+        "categories": set(LOCAL_FILTER_CATEGORIES),
+        "blocked_domains": set(),
+    }
+    provider, ident = playlist_link(value)
+    if proxy:
+        _require_domain_allowed(proxy["url"], filters)
+    if provider == "youtube":
+        _require_category(filters, "youtube")
+        result = _youtube_playlist(ident, proxy, filters)
+        label = "YouTube playlist link"
+    else:
+        _require_category(filters, "catalog")
+        if provider == "spotify":
+            page_url = "https://open.spotify.com/embed/playlist/" + ident
+            label, parser = "Spotify playlist link", _spotify_playlist
+        else:
+            page_url = "https://music.apple.com/" + ident
+            label, parser = "Apple Music playlist link", _apple_playlist
+        path, _ = _fetch_to_file(
+            page_url,
+            proxy,
+            cache_dir,
+            PLAYLIST_PAGE_LIMIT,
+            25,
+            headers=BROWSER_HEADERS,
+            local_filters=filters,
+        )
+        try:
+            page = path.read_bytes()
+        finally:
+            path.unlink(missing_ok=True)
+        try:
+            result = parser(page)
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+            raise RequestProblem(
+                502,
+                "Playlist Unreadable",
+                "This playlist page could not be read. Check that the playlist is public; "
+                "the provider may also have changed its page.",
+            )
+    tracks = result["tracks"][:PLAYLIST_MAX_TRACKS]
+    if not tracks:
+        raise RequestProblem(
+            404, "Playlist Empty", "No tracks were found. Check that the playlist is public."
+        )
+    total = max(result.get("total") or 0, len(tracks))
+    note = ""
+    if total > len(tracks):
+        note = f"The shared page lists {len(tracks)} of {total} tracks."
+    elif provider != "youtube" and len(tracks) >= 100:
+        note = "Shared pages list at most 100 tracks."
+    if note:
+        note += " Import a playlist file for the full list."
+    payload = {
+        "provider": label,
+        "playlists": [{"name": result["name"], "tracks": tracks}],
+        "total": total,
+        "note": note,
+    }
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
 def resolve_youtube(
     value: str,
     proxy: dict[str, str] | None,
@@ -732,6 +958,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                     "/api/catalog",
                     "/api/proxy-test",
                     "/api/tor-check",
+                    "/api/playlist-link",
                     "/api/youtube-search",
                     "/api/audio",
                 }:
@@ -775,6 +1002,17 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         200,
                         "OK",
                         f"Proxy OK · {round((time.monotonic() - started) * 1000)} ms",
+                    )
+                    return
+
+                if self.path == "/api/playlist-link":
+                    result = read_playlist_link(value, proxy, cache_dir, local_filters)
+                    self._respond(
+                        200,
+                        "OK",
+                        "application/json; charset=utf-8",
+                        len(result),
+                        body=result,
                     )
                     return
 

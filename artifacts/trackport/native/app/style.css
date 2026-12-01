@@ -923,3 +923,11 @@ dialog p+p {
 .proxy-actions button[hidden] {
   display: none
 }
+
+.playlist-link-form {
+  margin-bottom: 16px
+}
+
+.playlist-link-form[hidden] {
+  display: none
+}
