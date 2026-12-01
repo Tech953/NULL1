@@ -15,6 +15,12 @@ Playlists: local file import plus public playlist links (Spotify, Apple Music, Y
 
 **How to apply:** Parse Spotify-style CSV, Apple Music XML, or generic M3U on-device. Read public playlist links only on the on-device server, through the proxy. Do not add provider login, fetch from the browser, or retrieve Apple/Spotify audio.
 
+Playlist matching keeps manual review as the default. The optional auto-download action uses the first YouTube search result for each selected track, then renders only those newly selected tracks; unresolved tracks stay selected.
+
+**Why:** The user explicitly chose an opt-in mode that picks the top result, while retaining the review flow.
+
+**How to apply:** Keep auto-picking clearly labeled and separate from manual review. Never start unrelated queued work as part of playlist auto-download.
+
 "Integrated/localized proxy" on Android means on-device request filtering of Trackport's own traffic only (category + exact-domain blocks, fail closed). It is not a proxy for other apps and not a public relay, and it does not hide the user's IP. The optional external upstream proxy stays a separate setting.
 
 **Why:** The user chose an on-device proxy for "Trackport traffic only" with both category and domain controls, after deciding on strict $0 and local-only hosting.

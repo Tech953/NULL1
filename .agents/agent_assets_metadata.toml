@@ -126,3 +126,17 @@ mtime_ms = 1796143224000
 storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/a7dfc57b-e255-446e-905b-d976d53481c6/9b7cc392-640c-4fa7-952e-400559d77297"
 storage_version_token = "1796143258434119"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "To7k6yqJAwvLf0vR7nWED"
+uri = "file://generated-artifacts/trackport-auto-download/Trackport-Android-auto-download-test.apk"
+type = "unspecified"
+title = "Trackport Android test APK — auto-download best matches"
+description = "Built from commit 8821115. Optional auto mode uses the first YouTube result for selected tracks, renders only those new tracks, and leaves unmatched/failed tracks selected."
+logical_id = "5332cc8d-dca6-4f8a-9ead-305084dbe16a"
+content_hash = "sha256:9fc1b3e49edd30b8a1080370b18653332f4c3d14f4e21192428dd149cf68838f"
+size = 46073906
+mtime_ms = 1796145558000
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/5332cc8d-dca6-4f8a-9ead-305084dbe16a/885a2d53-6b6f-4a36-a831-702831d2c789"
+storage_version_token = "1796145600031079"
+content_type = "application/octet-stream"
