@@ -181,6 +181,7 @@ class TrackportServerTests(unittest.TestCase):
         session = FakeSession()
         fake_requests = types.ModuleType("requests")
         fake_requests.Session = lambda: session
+        fake_requests.RequestException = OSError
         filters = {
             "categories": {"catalog", "youtube", "audio"},
             "blocked_domains": {"blocked.example"},
