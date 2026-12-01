@@ -84,3 +84,17 @@ mtime_ms = 1796140888000
 storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/fc161c60-1c5e-438d-8f80-1e0838323404/d61c05e3-7157-4a23-b3a2-c528cd2513b0"
 storage_version_token = "1796140916928993"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "Rgjg_a0IwOk3r7zqMB6Rh"
+uri = "file://generated-artifacts/trackport-playlist-links/Trackport-Android-playlist-links-test.apk"
+type = "unspecified"
+title = "Trackport Android test APK — playlist links"
+description = "Debug APK built by GitHub Actions from commit f75b22e. Adds public Spotify, Apple Music and YouTube playlist links, plus the Orbot/Tor options."
+logical_id = "74028c58-8eb1-486c-b8f6-9f056054b438"
+content_hash = "sha256:68a2013d952db1ec7dce0859bc27dff54fb6abd15fa3509fd80167c659332890"
+size = 46069854
+mtime_ms = 1796142268000
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/74028c58-8eb1-486c-b8f6-9f056054b438/c467a8dc-5c5b-4a7f-b3ea-f79e71460cb4"
+storage_version_token = "1796142294380452"
+content_type = "application/octet-stream"

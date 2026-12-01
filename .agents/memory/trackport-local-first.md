@@ -9,11 +9,11 @@ Trackport is a local-first product. Preserve its native loopback server and Wind
 
 **How to apply:** Keep existing audio processing and server behavior on-device when adding artifacts or porting functionality. Only expose web UI changes that preserve the native local workflow.
 
-Playlist access is import-only under the user's strict proxy choice: support local playlist exports, not provider OAuth or private account access. Apple Music and Spotify remain metadata-only.
+Playlists: local file import plus public playlist links (Spotify, Apple Music, YouTube), with no provider OAuth or private account access. The user approved reading public playlist pages server-side through the proxy, as a separate playlist-only path; the single-track catalog allowlist stays unchanged. Apple Music and Spotify remain metadata-only.
 
-**Why:** The user chose strict proxy rules over browser-based provider sign-in, then chose imported playlist files as the compatible input.
+**Why:** The user chose strict proxy rules over browser-based provider sign-in, then chose imported playlist files; later they explicitly asked for YouTube, Spotify and Apple playlist links.
 
-**How to apply:** Parse Spotify-style CSV, Apple Music XML, or generic M3U on-device. Do not add direct provider login/API traffic or retrieve Apple/Spotify audio.
+**How to apply:** Parse Spotify-style CSV, Apple Music XML, or generic M3U on-device. Read public playlist links only on the on-device server, through the proxy. Do not add provider login, fetch from the browser, or retrieve Apple/Spotify audio.
 
 "Integrated/localized proxy" on Android means on-device request filtering of Trackport's own traffic only (category + exact-domain blocks, fail closed). It is not a proxy for other apps and not a public relay, and it does not hide the user's IP. The optional external upstream proxy stays a separate setting.
 
