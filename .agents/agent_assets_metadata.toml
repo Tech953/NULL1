@@ -112,3 +112,17 @@ mtime_ms = 1796142700000
 storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/3dc146eb-c975-4dcf-8121-88dde03f899a/6791b409-f6cc-4fd5-9b08-695c224dbbe0"
 storage_version_token = "1796142739933185"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "bnHx-uA2Jy94VL5Vlx2yh"
+uri = "file://generated-artifacts/trackport-playlist-batch2/Trackport-Android-playlist-fix-test.apk"
+type = "unspecified"
+title = "Trackport Android test APK — playlist download fix"
+description = "Built from commit 5c2616c. Removes the 100-track block on Select all, so a 140-track playlist works; mixed selections queue YouTube videos directly."
+logical_id = "a7dfc57b-e255-446e-905b-d976d53481c6"
+content_hash = "sha256:fc53c07bae57fe51ecc830c688662405bad9507b67e8c43f5f7585954fb360c4"
+size = 46073094
+mtime_ms = 1796143224000
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/a7dfc57b-e255-446e-905b-d976d53481c6/9b7cc392-640c-4fa7-952e-400559d77297"
+storage_version_token = "1796143258434119"
+content_type = "application/octet-stream"
