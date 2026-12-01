@@ -324,6 +324,64 @@ class TrackportServerTests(unittest.TestCase):
         self.assertEqual(seen_options[0]["proxy"], proxy["request_url"])
         self.assertIn("No direct fallback", error.exception.message)
 
+    def test_youtube_resolution_error_explains_orbot_exit_failure(self):
+        class FailingYtDlp:
+            def __init__(self, _options):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                raise RuntimeError("unavailable")
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = FailingYtDlp
+        proxy = {
+            "url": "socks5h://127.0.0.1:9050",
+            "request_url": "socks5h://127.0.0.1:9050",
+        }
+        with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+            with self.assertRaises(server.RequestProblem) as error:
+                server.resolve_youtube(
+                    "https://www.youtube.com/watch?v=abcdefghijk", proxy
+                )
+        self.assertIn("Orbot/Tor", error.exception.message)
+        self.assertIn("new Tor circuit", error.exception.message)
+        self.assertIn("did not connect directly", error.exception.message)
+
+    def test_non_orbot_proxy_keeps_generic_resolution_error(self):
+        class FailingYtDlp:
+            def __init__(self, _options):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                raise RuntimeError("unavailable")
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = FailingYtDlp
+        proxy = {
+            "url": "socks5h://proxy.example:1080",
+            "request_url": "socks5h://proxy.example:1080",
+        }
+        with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+            with self.assertRaises(server.RequestProblem) as error:
+                server.resolve_youtube(
+                    "https://www.youtube.com/watch?v=abcdefghijk", proxy
+                )
+        self.assertIn("configured proxy", error.exception.message)
+        self.assertIn("No direct fallback", error.exception.message)
+        self.assertNotIn("Orbot/Tor", error.exception.message)
+
     def test_loopback_server_sets_csp_and_rejects_wrong_host(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as cache:
             web_root = Path(root)

@@ -477,6 +477,20 @@ def _yt_dlp_options(proxy: dict[str, str] | None) -> dict:
     return options
 
 
+def _uses_orbot_default_proxy(proxy: dict[str, str] | None) -> bool:
+    if not proxy:
+        return False
+    try:
+        parts = urlsplit(proxy.get("url", ""))
+        return (
+            parts.scheme == "socks5h"
+            and (parts.hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
+            and parts.port == 9050
+        )
+    except ValueError:
+        return False
+
+
 def search_youtube(
     query: str,
     proxy: dict[str, str] | None,
@@ -810,12 +824,19 @@ def resolve_youtube(
             "yt-dlp is not available in this app. Rebuild or reinstall Trackport.",
         ) from error
     except Exception:
-        message = (
-            "YouTube stream resolution failed through the configured proxy. "
-            "No direct fallback was attempted."
-            if proxy
-            else "yt-dlp could not resolve this YouTube match. Choose another result or retry."
-        )
+        if _uses_orbot_default_proxy(proxy):
+            message = (
+                "YouTube could not resolve this audio stream through Orbot/Tor. "
+                "YouTube may refuse the current Tor exit. Try requesting a new Tor circuit "
+                "in Orbot, then retry. Trackport did not connect directly."
+            )
+        elif proxy:
+            message = (
+                "YouTube stream resolution failed through the configured proxy. "
+                "No direct fallback was attempted."
+            )
+        else:
+            message = "yt-dlp could not resolve this YouTube match. Choose another result or retry."
         raise RequestProblem(502, "YouTube Resolution Failed", message)
 
 
