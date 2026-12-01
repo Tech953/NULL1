@@ -681,10 +681,14 @@ def _youtube_playlist(playlist_id: str, proxy, filters) -> dict:
         title = _text(entry.get("title"))
         if not title or title in {"[Private video]", "[Deleted video]"}:
             continue
+        video_id = entry.get("id")
+        if not isinstance(video_id, str) or not YOUTUBE_ID.fullmatch(video_id):
+            continue
         channel = _text(entry.get("channel") or entry.get("uploader"))
         duration = entry.get("duration")
         tracks.append(
             {
+                "videoId": video_id,
                 "title": title,
                 "artist": channel,
                 "album": "",

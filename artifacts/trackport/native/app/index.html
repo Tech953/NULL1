@@ -114,7 +114,20 @@
               <select id="playlist-select"></select>
             </label>
             <p id="playlist-msg" class="hint" role="status"></p>
+            <div class="playlist-tools">
+              <label class="filter-toggle"><input id="playlist-select-all" type="checkbox"> Select all</label>
+              <button id="playlist-batch" class="primary" type="button" disabled>Find matches</button>
+            </div>
             <ul id="playlist-tracks" class="alt-results"></ul>
+            <section id="playlist-review" class="playlist-review" hidden aria-labelledby="playlist-review-title">
+              <div class="alt-head">
+                <h3 id="playlist-review-title">Choose a match for each track</h3>
+                <button id="playlist-review-cancel" class="text-btn" type="button">Cancel</button>
+              </div>
+              <p id="playlist-review-msg" class="hint" role="status"></p>
+              <ol id="playlist-review-list" class="review-list"></ol>
+              <button id="playlist-review-add" class="primary" type="button" disabled>Add chosen to queue</button>
+            </section>
           </section>
           <p class="hint">Links and files import track details only. Choose each track to attach audio you have or review an alternate source. Apple Music and Spotify streams are not downloaded.</p>
           <p id="playlist-error" class="feedback" role="status" hidden></p>
@@ -219,7 +232,7 @@
       You can also search for a YouTube alternative and choose a result yourself. Apple Music and Spotify
       streams remain metadata-only; subscription offline downloads play inside their respective apps.</p>
     <h3>Playlist links</h3>
-    <p>On Android, paste a public Spotify, Apple Music or YouTube playlist link in the Playlist tab. Trackport reads the track list on this device, through your proxy or Tor when enabled. Shared Spotify and Apple Music pages list up to 100 tracks; import a playlist file for longer playlists. Private playlists are not supported.</p>
+    <p>On Android, paste a public Spotify, Apple Music or YouTube playlist link in the Playlist tab. Trackport reads the track list on this device, through your proxy or Tor when enabled. Shared Spotify and Apple Music pages list up to 100 tracks; import a playlist file for longer playlists. Private playlists are not supported. Tick tracks or Select all to download several: YouTube playlist videos go straight to the queue, and other tracks get a review list where you pick each YouTube match yourself.</p>
     <h3>Import a playlist file</h3>
     <p>Choose a Spotify CSV export, Apple Music library/playlist XML export, or M3U file. Track details are parsed on this device and are not uploaded. Use tracks one at a time to attach audio you have or review an alternate source; the import does not fetch provider audio or automatically choose matches.</p>
     <h3>Formats and storage</h3>

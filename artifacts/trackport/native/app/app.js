@@ -142,15 +142,29 @@
     const count = playlist.tracks.length;
     msg("playlist-msg", count + (count === 1 ? " track. " : " tracks. ") +
       (importedPlaylistNote ? importedPlaylistNote + " " : "") +
-      "Choose one to attach audio or review an alternate source.");
+      "Tick tracks or Select all to download several, or use one track at a time.");
+    playlistSelection = new Set();
+    closeReview();
+    updatePlaylistTools();
     playlist.tracks.forEach((track, index) => {
       const row = element("li", "alt-result"),
-        details = element("div"),
+        details = element("label", "track-pick"),
+        check = element("input"),
+        text = element("div"),
         title = element("div", "alt-result-title", track.title),
         metaParts = [track.artist, track.album, track.duration ? duration(track.duration) : ""]
           .filter(Boolean),
         meta = element("span", "alt-result-meta", metaParts.join(" · ") || "Track details imported");
-      details.append(title, meta);
+      check.type = "checkbox";
+      check.dataset.index = String(index);
+      check.setAttribute("aria-label", "Select track " + (index + 1) + ": " + track.title);
+      check.onchange = () => {
+        if (check.checked) playlistSelection.add(index);
+        else playlistSelection.delete(index);
+        updatePlaylistTools();
+      };
+      text.append(title, meta);
+      details.append(check, text);
       const choose = button("Use track", "secondary", () => {
         setReference({
           provider: importedPlaylist.provider,
@@ -168,6 +182,180 @@
       list.append(row);
     });
   }
+
+  /* Whole-playlist and partial downloads. YouTube playlist tracks are the
+     videos the user chose, so they go straight to the queue. Every other
+     track gets a review list of YouTube matches; nothing is preselected and
+     only the matches the user picks are queued. */
+  const REVIEW_LIMIT = 100, VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+  let playlistSelection = new Set(), reviewTask = null, reviewPicks = new Map();
+
+  function currentPlaylist() {
+    return importedPlaylist?.playlists[Number(el("playlist-select").value) || 0] || null;
+  }
+  function selectedTracks() {
+    const playlist = currentPlaylist();
+    return playlist ? Array.from(playlistSelection).sort((a, b) => a - b)
+      .map(index => playlist.tracks[index]).filter(Boolean) : [];
+  }
+  function trackRef(track) {
+    return {
+      provider: importedPlaylist.provider,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      duration: track.duration,
+      url: ""
+    };
+  }
+  function updatePlaylistTools() {
+    const playlist = currentPlaylist(), total = playlist ? playlist.tracks.length : 0,
+      tracks = selectedTracks(), count = tracks.length, all = el("playlist-select-all"),
+      batch = el("playlist-batch");
+    all.checked = total > 0 && count === total;
+    all.indeterminate = count > 0 && count < total;
+    batch.disabled = count === 0 || !!reviewTask;
+    batch.textContent = count && tracks.every(track => VIDEO_ID.test(track.videoId || "")) ?
+      "Add " + count + " to queue" : count ? "Find matches for " + count : "Find matches";
+  }
+  el("playlist-select-all").onchange = () => {
+    const playlist = currentPlaylist(), on = el("playlist-select-all").checked;
+    playlistSelection = new Set(on && playlist ? playlist.tracks.map((_, index) => index) : []);
+    for (const box of el("playlist-tracks").querySelectorAll("input[type=checkbox]")) box.checked = on;
+    updatePlaylistTools();
+  };
+  function closeReview() {
+    if (reviewTask) reviewTask.abort();
+    reviewTask = null;
+    reviewPicks = new Map();
+    el("playlist-review").hidden = true;
+    el("playlist-review-list").textContent = "";
+    el("playlist-review-add").disabled = true;
+  }
+  function updateReviewAdd() {
+    const count = reviewPicks.size;
+    el("playlist-review-add").disabled = count === 0;
+    el("playlist-review-add").textContent = count ?
+      "Add " + count + " chosen to queue" : "Add chosen to queue";
+  }
+  function reviewGroup(track, index) {
+    const item = element("li", "review-track"),
+      head = element("div", "alt-result-title", track.title),
+      meta = element("span", "alt-result-meta",
+        [track.artist, track.album, track.duration ? duration(track.duration) : ""]
+          .filter(Boolean).join(" · ")),
+      status = element("span", "alt-result-meta", "Waiting to search…");
+    item.append(head, meta, status);
+    return { item, status, index };
+  }
+  function fillReviewGroup(group, track, matches) {
+    group.status.textContent = matches.length ? "Pick one, or leave it skipped." : "No matches found.";
+    if (!matches.length) return;
+    const name = "review-pick-" + group.index,
+      option = (labelText, value) => {
+        const label = element("label", "review-option"),
+          input = element("input");
+        input.type = "radio";
+        input.name = name;
+        input.onchange = () => {
+          if (value) reviewPicks.set(group.index, { track, match: value });
+          else reviewPicks.delete(group.index);
+          updateReviewAdd();
+        };
+        label.append(input, element("span", "", labelText));
+        return { label, input };
+      };
+    const skip = option("Skip this track", null);
+    skip.input.checked = true;
+    group.item.append(skip.label);
+    for (const match of matches) {
+      const parts = [match.title, match.channel];
+      if (match.duration) parts.push(duration(match.duration));
+      if (track.duration && match.duration) {
+        const difference = Math.abs(Math.round(track.duration - match.duration));
+        if (difference > 5) parts.push("length differs by " + duration(difference));
+      }
+      group.item.append(option(parts.join(" · "), match).label);
+    }
+  }
+  async function startReview(tracks) {
+    closeReview();
+    const task = new AbortController(), list = el("playlist-review-list");
+    reviewTask = task;
+    el("playlist-review").hidden = false;
+    updatePlaylistTools();
+    const groups = tracks.map((track, index) => reviewGroup(track, index));
+    for (const group of groups) list.append(group.item);
+    let done = 0, failed = 0, next = 0;
+    const status = () => msg("playlist-review-msg", "Searched " + done + " of " + tracks.length +
+      (failed ? " · " + failed + " failed" : "") +
+      (done < tracks.length ? " · searching through Trackport’s server…" :
+        ". Nothing is selected automatically; pick the matches you want."));
+    status();
+    async function worker() {
+      while (!task.signal.aborted && next < tracks.length) {
+        const index = next++, track = tracks[index], group = groups[index];
+        group.status.textContent = "Searching…";
+        try {
+          fillReviewGroup(group, track, await YouTube.search(track, task.signal));
+        } catch (err) {
+          if (task.signal.aborted) return;
+          failed++;
+          group.status.textContent = "Search failed: " + (err.message || "try again later.");
+        }
+        done++;
+        if (reviewTask === task) status();
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    if (reviewTask === task) {
+      reviewTask = null;
+      updatePlaylistTools();
+    }
+  }
+  el("playlist-batch").onclick = () => {
+    const tracks = selectedTracks();
+    if (!tracks.length) return;
+    if (tracks.every(track => VIDEO_ID.test(track.videoId || ""))) {
+      for (const track of tracks) add({
+        url: "https://www.youtube.com/watch?v=" + track.videoId,
+        ref: trackRef(track),
+        youtubeMatch: {
+          id: track.videoId,
+          title: track.title,
+          channel: track.artist || "Unknown channel",
+          duration: track.duration || null
+        }
+      });
+      refresh();
+      msg("playlist-msg", "Added " + tracks.length + (tracks.length === 1 ? " track" : " tracks") +
+        " to the queue. Tap Render queue to download.");
+      return;
+    }
+    if (tracks.length > REVIEW_LIMIT) {
+      msg("playlist-msg", "Select up to " + REVIEW_LIMIT + " tracks at a time for match review.");
+      return;
+    }
+    startReview(tracks);
+  };
+  el("playlist-review-cancel").onclick = () => {
+    closeReview();
+    updatePlaylistTools();
+  };
+  el("playlist-review-add").onclick = () => {
+    const picks = Array.from(reviewPicks.values());
+    if (!picks.length) return;
+    for (const { track, match } of picks) add({
+      url: "https://www.youtube.com/watch?v=" + match.id,
+      ref: trackRef(track),
+      youtubeMatch: match
+    });
+    refresh();
+    closeReview();
+    updatePlaylistTools();
+    msg("playlist-msg", "Added " + picks.length + (picks.length === 1 ? " track" : " tracks") +
+      " to the queue. Tap Render queue to download.");
+  };
 
   function showImportedPlaylist(parsed, heading, note = "") {
     importedPlaylist = parsed;
@@ -249,6 +437,7 @@
   };
   el("playlist-select").onchange = renderPlaylist;
   el("clear-playlist").onclick = () => {
+    closeReview();
     importedPlaylist = null;
     importedPlaylistNote = "";
     el("playlist-picker").value = "";

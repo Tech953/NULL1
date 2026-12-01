@@ -444,6 +444,30 @@ class TrackportServerTests(unittest.TestCase):
         self.assertIs(fetch.call_args.args[1], proxy)
         self.assertIn(b'"Spotify playlist link"', body)
 
+    def test_youtube_playlist_tracks_keep_valid_video_ids_only(self):
+        class FakeYDL:
+            def __init__(self, options):
+                self.options = options
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def extract_info(self, url, download=False):
+                return {"title": "List", "entries": [
+                    {"id": "abcdefghijk", "title": "One", "channel": "Ch", "duration": 200},
+                    {"id": "bad id", "title": "Two"},
+                    {"id": "bcdefghijkl", "title": "[Private video]"},
+                ]}
+        fake = types.ModuleType("yt_dlp")
+        fake.YoutubeDL = FakeYDL
+        filters = {"categories": set(server.LOCAL_FILTER_CATEGORIES), "blocked_domains": set()}
+        with patch.dict(sys.modules, {"yt_dlp": fake}):
+            result = server._youtube_playlist("PLabcdefghij12", None, filters)
+        self.assertEqual(
+            result["tracks"],
+            [{"videoId": "abcdefghijk", "title": "One", "artist": "Ch", "album": "", "duration": 200}],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
