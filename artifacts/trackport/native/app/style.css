@@ -995,3 +995,9 @@ dialog p+p {
   margin-top: 3px;
   flex: 0 0 auto
 }
+
+#playlist-review-add {
+  position: sticky;
+  bottom: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+}

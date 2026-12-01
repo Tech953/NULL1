@@ -187,16 +187,39 @@
      videos the user chose, so they go straight to the queue. Every other
      track gets a review list of YouTube matches; nothing is preselected and
      only the matches the user picks are queued. */
-  const REVIEW_LIMIT = 100, VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
-  let playlistSelection = new Set(), reviewTask = null, reviewPicks = new Map();
+  const REVIEW_LIMIT = 500, VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+  let playlistSelection = new Set(), reviewTask = null, reviewPicks = new Map(), reviewSources = [];
 
   function currentPlaylist() {
     return importedPlaylist?.playlists[Number(el("playlist-select").value) || 0] || null;
   }
-  function selectedTracks() {
+  function selectedIndexes() {
     const playlist = currentPlaylist();
     return playlist ? Array.from(playlistSelection).sort((a, b) => a - b)
-      .map(index => playlist.tracks[index]).filter(Boolean) : [];
+      .filter(index => playlist.tracks[index]) : [];
+  }
+  function selectedTracks() {
+    const playlist = currentPlaylist();
+    return selectedIndexes().map(index => playlist.tracks[index]);
+  }
+  function unselect(indexes) {
+    for (const index of indexes) playlistSelection.delete(index);
+    for (const box of el("playlist-tracks").querySelectorAll("input[type=checkbox]")) {
+      box.checked = playlistSelection.has(Number(box.dataset.index));
+    }
+  }
+  const hasVideo = track => VIDEO_ID.test(track.videoId || "");
+  function queueVideo(track) {
+    add({
+      url: "https://www.youtube.com/watch?v=" + track.videoId,
+      ref: trackRef(track),
+      youtubeMatch: {
+        id: track.videoId,
+        title: track.title,
+        channel: track.artist || "Unknown channel",
+        duration: track.duration || null
+      }
+    });
   }
   function trackRef(track) {
     return {
@@ -215,8 +238,9 @@
     all.checked = total > 0 && count === total;
     all.indeterminate = count > 0 && count < total;
     batch.disabled = count === 0 || !!reviewTask;
-    batch.textContent = count && tracks.every(track => VIDEO_ID.test(track.videoId || "")) ?
-      "Add " + count + " to queue" : count ? "Find matches for " + count : "Find matches";
+    const direct = tracks.filter(hasVideo).length, search = count - direct;
+    batch.textContent = !count ? "Find matches" : !search ? "Add " + count + " to queue" :
+      "Find matches for " + Math.min(search, REVIEW_LIMIT) + (direct ? " · add " + direct : "");
   }
   el("playlist-select-all").onchange = () => {
     const playlist = currentPlaylist(), on = el("playlist-select-all").checked;
@@ -228,6 +252,7 @@
     if (reviewTask) reviewTask.abort();
     reviewTask = null;
     reviewPicks = new Map();
+    reviewSources = [];
     el("playlist-review").hidden = true;
     el("playlist-review-list").textContent = "";
     el("playlist-review-add").disabled = true;
@@ -279,13 +304,18 @@
     }
   }
   async function startReview(tracks) {
+    /* tracks: [{ track, source }] where source is the playlist row index. */
     closeReview();
     const task = new AbortController(), list = el("playlist-review-list");
     reviewTask = task;
+    reviewSources = tracks.map(item => item.source);
     el("playlist-review").hidden = false;
     updatePlaylistTools();
-    const groups = tracks.map((track, index) => reviewGroup(track, index));
-    for (const group of groups) list.append(group.item);
+    el("playlist-review").scrollIntoView({ block: "start" });
+    const groups = tracks.map(({ track }, index) => reviewGroup(track, index));
+    groups.forEach((group, index) => {
+      list.append(group.item);
+    });
     let done = 0, failed = 0, next = 0;
     const status = () => msg("playlist-review-msg", "Searched " + done + " of " + tracks.length +
       (failed ? " · " + failed + " failed" : "") +
@@ -294,7 +324,7 @@
     status();
     async function worker() {
       while (!task.signal.aborted && next < tracks.length) {
-        const index = next++, track = tracks[index], group = groups[index];
+        const index = next++, track = tracks[index].track, group = groups[index];
         group.status.textContent = "Searching…";
         try {
           fillReviewGroup(group, track, await YouTube.search(track, task.signal));
@@ -314,29 +344,27 @@
     }
   }
   el("playlist-batch").onclick = () => {
-    const tracks = selectedTracks();
-    if (!tracks.length) return;
-    if (tracks.every(track => VIDEO_ID.test(track.videoId || ""))) {
-      for (const track of tracks) add({
-        url: "https://www.youtube.com/watch?v=" + track.videoId,
-        ref: trackRef(track),
-        youtubeMatch: {
-          id: track.videoId,
-          title: track.title,
-          channel: track.artist || "Unknown channel",
-          duration: track.duration || null
-        }
-      });
+    const playlist = currentPlaylist(), indexes = selectedIndexes();
+    if (!playlist || !indexes.length) return;
+    const direct = indexes.filter(index => hasVideo(playlist.tracks[index])),
+      search = indexes.filter(index => !hasVideo(playlist.tracks[index]));
+    for (const index of direct) queueVideo(playlist.tracks[index]);
+    if (direct.length) {
+      unselect(direct);
       refresh();
-      msg("playlist-msg", "Added " + tracks.length + (tracks.length === 1 ? " track" : " tracks") +
-        " to the queue. Tap Render queue to download.");
-      return;
     }
-    if (tracks.length > REVIEW_LIMIT) {
-      msg("playlist-msg", "Select up to " + REVIEW_LIMIT + " tracks at a time for match review.");
-      return;
+    const batch = search.slice(0, REVIEW_LIMIT), left = search.length - batch.length;
+    let note = direct.length ? "Added " + direct.length + (direct.length === 1 ? " track" : " tracks") +
+      " to the queue. " : "";
+    if (batch.length) {
+      note += "Pick matches below" + (left ? "; the other " + left +
+        " stay selected for the next round." : ".");
+      startReview(batch.map(index => ({ track: playlist.tracks[index], source: index })));
+    } else {
+      note += "Tap Render queue to download.";
     }
-    startReview(tracks);
+    msg("playlist-msg", note);
+    updatePlaylistTools();
   };
   el("playlist-review-cancel").onclick = () => {
     closeReview();
@@ -351,6 +379,7 @@
       youtubeMatch: match
     });
     refresh();
+    unselect(reviewSources);
     closeReview();
     updatePlaylistTools();
     msg("playlist-msg", "Added " + picks.length + (picks.length === 1 ? " track" : " tracks") +
