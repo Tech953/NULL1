@@ -151,6 +151,21 @@
           <p id="proxy-msg" role="status" class="feedback" hidden></p>
           <p class="hint">When enabled, catalog lookups, YouTube searches and audio downloads go through this proxy.
             When off, Trackport connects directly.</p>
+          <section class="local-filter" aria-labelledby="local-filter-title">
+            <h4 id="local-filter-title">On-device request filters</h4>
+            <p class="hint">These controls apply to Trackport only. They block requests on this device and do not hide your network address.</p>
+            <label class="filter-toggle"><input id="filter-catalog" type="checkbox" checked>
+              Allow catalog metadata lookups</label>
+            <label class="filter-toggle"><input id="filter-youtube" type="checkbox" checked>
+              Allow YouTube search and resolution</label>
+            <label class="filter-toggle"><input id="filter-audio" type="checkbox" checked>
+              Allow audio downloads</label>
+            <label for="blocked-domains">Blocked domains <span class="optional">(optional)</span></label>
+            <textarea id="blocked-domains" rows="4" maxlength="2048"
+              placeholder="example.com&#10;media.example.org"></textarea>
+            <p class="hint">Enter one domain per line. It blocks that host and its subdomains. Rules are saved only on this device.</p>
+            <p id="filter-msg" role="status" class="feedback" hidden></p>
+          </section>
           </form>
         </section>
       </aside>

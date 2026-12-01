@@ -250,6 +250,8 @@ class MainActivity : Activity() {
             "proxyUrl",
             "proxyUsername",
             "proxyPassword",
+            "localProxyCategories",
+            "localProxyBlockedDomains",
         )
 
         @JavascriptInterface

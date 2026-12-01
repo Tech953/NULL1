@@ -594,12 +594,22 @@
     pass: el("proxy-pass"),
     test: el("proxy-test")
   };
+  const filterEls = {
+    catalog: el("filter-catalog"),
+    youtube: el("filter-youtube"),
+    audio: el("filter-audio"),
+    domains: el("blocked-domains")
+  };
   function showProxy() {
     const p = Proxy.current;
     proxyEls.enabled.checked = p.enabled;
     proxyEls.url.value = p.url;
     proxyEls.user.value = p.username;
     proxyEls.pass.value = p.password;
+    for (const category of Proxy.filterCategories) {
+      filterEls[category].checked = p.categories.includes(category);
+    }
+    filterEls.domains.value = p.blockedDomains;
   }
   function saveProxy() {
     const p = {
@@ -623,6 +633,18 @@
     msg("proxy-msg", "");
     return p;
   }
+  function saveFilters() {
+    const categories = Proxy.filterCategories.filter(category => filterEls[category].checked),
+      blockedDomains = filterEls.domains.value;
+    Proxy.save({ categories, blockedDomains });
+    const parsed = Proxy.parseBlockedDomains(blockedDomains);
+    if (!parsed.valid) {
+      msg("filter-msg", parsed.error);
+      return false;
+    }
+    msg("filter-msg", "Saved on this device. Filters apply to Trackport requests.");
+    return true;
+  }
   proxyEls.form = el("proxy-form");
   proxyEls.form.addEventListener("submit", e => {
     e.preventDefault();
@@ -631,6 +653,10 @@
   for (const key of ["enabled", "url", "user", "pass"]) {
     proxyEls[key].addEventListener("change", saveProxy);
   }
+  for (const category of Proxy.filterCategories) {
+    filterEls[category].addEventListener("change", saveFilters);
+  }
+  filterEls.domains.addEventListener("change", saveFilters);
   proxyEls.test.onclick = async () => {
     if (!saveProxy()) return;
     proxyEls.test.disabled = true;

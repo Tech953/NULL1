@@ -2,11 +2,14 @@
 (() => {
   const bridge = window.TrackportAndroid;
   if (!bridge) return;
+  document.body.classList.add("android-app");
   const allowed = new Set([
     "proxyEnabled",
     "proxyUrl",
     "proxyUsername",
-    "proxyPassword"
+    "proxyPassword",
+    "localProxyCategories",
+    "localProxyBlockedDomains"
   ]);
   const storage = {
     getItem(key) {

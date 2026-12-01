@@ -102,6 +102,120 @@ class TrackportServerTests(unittest.TestCase):
         with self.assertRaises(server.RequestProblem):
             server.parse_proxy(duplicate)
 
+    def test_local_filter_settings_default_open_and_validate_categories_domains(self):
+        self.assertEqual(
+            server.parse_local_filters(email.message.Message()),
+            {
+                "categories": {"catalog", "youtube", "audio"},
+                "blocked_domains": set(),
+            },
+        )
+
+        headers = email.message.Message()
+        headers.add_header("X-Trackport-Local-Filters", "1")
+        headers.add_header("X-Trackport-Allow-Categories", "catalog,audio")
+        headers.add_header("X-Trackport-Block-Domains", "Example.com,media.example.org")
+        self.assertEqual(
+            server.parse_local_filters(headers),
+            {
+                "categories": {"catalog", "audio"},
+                "blocked_domains": {"example.com", "media.example.org"},
+            },
+        )
+
+    def test_malformed_local_filter_settings_fail_closed(self):
+        for categories, domains in (
+            ("catalog,unknown", ""),
+            ("catalog,catalog", ""),
+            ("catalog", "https://example.com"),
+            ("catalog", "*.example.com"),
+        ):
+            headers = email.message.Message()
+            headers.add_header("X-Trackport-Local-Filters", "1")
+            headers.add_header("X-Trackport-Allow-Categories", categories)
+            headers.add_header("X-Trackport-Block-Domains", domains)
+            with self.subTest(categories=categories, domains=domains):
+                with self.assertRaises(server.RequestProblem):
+                    server.parse_local_filters(headers)
+
+        incomplete = email.message.Message()
+        incomplete.add_header("X-Trackport-Allow-Categories", "catalog")
+        with self.assertRaises(server.RequestProblem):
+            server.parse_local_filters(incomplete)
+
+    def test_domain_filter_blocks_exact_host_and_subdomains_only(self):
+        filters = {
+            "categories": {"catalog", "youtube", "audio"},
+            "blocked_domains": {"example.com"},
+        }
+        for url in (
+            "https://example.com/audio.mp3",
+            "https://cdn.example.com/audio.mp3",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(server.RequestProblem):
+                    server._require_domain_allowed(url, filters)
+        server._require_domain_allowed("https://notexample.com/audio.mp3", filters)
+
+    def test_blocked_redirect_is_stopped_before_following_it(self):
+        class Response:
+            status_code = 302
+            headers = {"Location": "https://blocked.example/audio.mp3"}
+
+            def close(self):
+                pass
+
+        class FakeSession:
+            calls = 0
+            headers = {}
+            proxies = {}
+            trust_env = True
+
+            def get(self, *_args, **_kwargs):
+                self.calls += 1
+                return Response()
+
+            def close(self):
+                pass
+
+        session = FakeSession()
+        fake_requests = types.ModuleType("requests")
+        fake_requests.Session = lambda: session
+        filters = {
+            "categories": {"catalog", "youtube", "audio"},
+            "blocked_domains": {"blocked.example"},
+        }
+        with tempfile.TemporaryDirectory() as cache:
+            with patch.dict(sys.modules, {"requests": fake_requests}):
+                with self.assertRaises(server.RequestProblem) as error:
+                    server._fetch_to_file(
+                        "https://start.example/audio.mp3",
+                        None,
+                        Path(cache),
+                        server.AUDIO_LIMIT,
+                        18,
+                        local_filters=filters,
+                    )
+        self.assertEqual(session.calls, 1)
+        self.assertIn("blocked by an on-device rule", error.exception.message)
+
+    def test_youtube_filters_block_before_extractor_network(self):
+        category_filters = {
+            "categories": {"catalog", "audio"},
+            "blocked_domains": set(),
+        }
+        with self.assertRaises(server.RequestProblem) as category_error:
+            server.search_youtube("track title", None, category_filters)
+        self.assertIn("disabled in on-device filters", category_error.exception.message)
+
+        domain_filters = {
+            "categories": {"catalog", "youtube", "audio"},
+            "blocked_domains": {"googlevideo.com"},
+        }
+        with self.assertRaises(server.RequestProblem) as domain_error:
+            server.search_youtube("track title", None, domain_filters)
+        self.assertIn("googlevideo.com", domain_error.exception.message)
+
     def test_python_requests_session_does_not_use_environment_fallback(self):
         class FakeSession:
             def __init__(self):

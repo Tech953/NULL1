@@ -452,6 +452,57 @@ main {
   font-size: .8rem
 }
 
+.local-filter {
+  display: none;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #4a5e50
+}
+
+body.android-app .local-filter {
+  display: block
+}
+
+.local-filter h4 {
+  margin: 0 0 8px;
+  font-size: .9rem
+}
+
+.local-filter .filter-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 9px 0;
+  color: #f9fcf3;
+  font-size: .82rem;
+  font-weight: 550
+}
+
+.local-filter .filter-toggle input {
+  flex: 0 0 auto;
+  accent-color: #c7e89e
+}
+
+.local-filter label[for=blocked-domains] {
+  margin-top: 14px
+}
+
+.local-filter textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: 9px 11px;
+  border: 1px solid #728778;
+  border-radius: 5px;
+  background: #354e41;
+  color: #f9fcf1;
+  font: inherit
+}
+
+.local-filter textarea::placeholder {
+  color: #cfdecb
+}
+
 .pane form {
   padding: 3px 0
 }

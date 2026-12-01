@@ -17,17 +17,33 @@ const Proxy = (() => {
     enabled: "proxyEnabled",
     url: "proxyUrl",
     username: "proxyUsername",
-    password: "proxyPassword"
+    password: "proxyPassword",
+    categories: "localProxyCategories",
+    blockedDomains: "localProxyBlockedDomains"
   };
   const SCHEMES = ["http:", "https:", "socks5:", "socks5h:"];
+  const FILTER_CATEGORIES = ["catalog", "youtube", "audio"];
+  const LOCAL_FILTERS_AVAILABLE = !!window.TrackportAndroid;
+  const DOMAIN_PATTERN =
+    /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
   function load() {
-    const out = { enabled: false, url: "", username: "", password: "" };
+    const out = {
+      enabled: false,
+      url: "",
+      username: "",
+      password: "",
+      categories: FILTER_CATEGORIES.slice(),
+      blockedDomains: ""
+    };
     try {
       out.enabled = localStorage.getItem(KEYS.enabled) === "1";
       out.url = localStorage.getItem(KEYS.url) || "";
       out.username = localStorage.getItem(KEYS.username) || "";
       out.password = localStorage.getItem(KEYS.password) || "";
+      const categories = localStorage.getItem(KEYS.categories);
+      if (categories !== null) out.categories = categories ? categories.split(",") : [];
+      out.blockedDomains = localStorage.getItem(KEYS.blockedDomains) || "";
     } catch {
       /* Storage unavailable (private mode, blocked cookies): settings live
          only for this session and stay at their defaults. */
@@ -44,6 +60,8 @@ const Proxy = (() => {
       localStorage.setItem(KEYS.url, current.url);
       localStorage.setItem(KEYS.username, current.username);
       localStorage.setItem(KEYS.password, current.password);
+      localStorage.setItem(KEYS.categories, current.categories.join(","));
+      localStorage.setItem(KEYS.blockedDomains, current.blockedDomains);
     } catch {
       /* See load(): keep the in-memory values if storage is unavailable. */
     }
@@ -76,15 +94,55 @@ const Proxy = (() => {
       !/["\\:]/.test(user || "") && !/["\\]/.test(pass || "");
   }
 
+  function parseBlockedDomains(value) {
+    if (typeof value !== "string" || value.length > 2048) {
+      return { valid: false, domains: [], error: "Use up to 2 KiB of domain rules." };
+    }
+    const entries = value.split(/[,\n]/).map(domain => domain.trim().toLowerCase().replace(/\.$/, ""))
+      .filter(Boolean);
+    if (entries.length > 50) {
+      return { valid: false, domains: [], error: "Enter no more than 50 blocked domains." };
+    }
+    if (entries.some(domain => !DOMAIN_PATTERN.test(domain))) {
+      return {
+        valid: false,
+        domains: [],
+        error: "Enter domain names only, one per line. Do not include a scheme, path, port, or wildcard."
+      };
+    }
+    return { valid: true, domains: Array.from(new Set(entries)), error: "" };
+  }
+
+  function normalizedCategories() {
+    if (!Array.isArray(current.categories) ||
+        current.categories.some(category => !FILTER_CATEGORIES.includes(category)) ||
+        new Set(current.categories).size !== current.categories.length) {
+      throw Error("On-device category settings are invalid. Review the filter controls.");
+    }
+    return current.categories;
+  }
+
   /* Headers for the local server. Empty credentials are omitted. The server
      rejects the request when the proxy is enabled but the URL is invalid,
      so an enabled-but-broken setting fails closed instead of fetching
-     directly. */
+     directly. On-device filters are Android-only; the shared Windows build
+     keeps its existing C-server behavior. */
   function headers() {
-    if (!current.enabled) return {};
+    let local = {};
+    if (LOCAL_FILTERS_AVAILABLE) {
+      const categories = normalizedCategories(),
+        blocked = parseBlockedDomains(current.blockedDomains);
+      if (!blocked.valid) throw Error(blocked.error);
+      local = {
+        "X-Trackport-Local-Filters": "1",
+        "X-Trackport-Allow-Categories": categories.join(","),
+        "X-Trackport-Block-Domains": blocked.domains.join(",")
+      };
+    }
+    if (!current.enabled) return local;
     /* Always signal enabled state. If the saved URL is invalid, omitting
        X-Proxy-Enabled would make the server fall back to a direct request. */
-    const h = { "X-Proxy-Enabled": "1" };
+    const h = { ...local, "X-Proxy-Enabled": "1" };
     if (validUrl(current.url)) h["X-Proxy-Url"] = current.url;
     if (current.username) h["X-Proxy-User"] = current.username;
     if (current.password) h["X-Proxy-Pass"] = current.password;
@@ -113,6 +171,8 @@ const Proxy = (() => {
     validUrl,
     validCredentials,
     headers,
+    parseBlockedDomains,
+    filterCategories: FILTER_CATEGORIES.slice(),
     test,
     get current() {
       return current;

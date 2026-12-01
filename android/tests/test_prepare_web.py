@@ -80,6 +80,16 @@ class AndroidWebPreparationTests(unittest.TestCase):
             / "trackport"
             / "MainActivity.kt"
         ).read_text(encoding="utf-8")
+        bootstrap = (
+            workspace
+            / "android"
+            / "app"
+            / "src"
+            / "main"
+            / "assets"
+            / "overlay"
+            / "android-bootstrap.js"
+        ).read_text(encoding="utf-8")
 
         self.assertIn('android:foregroundServiceType="dataSync"', manifest)
         self.assertIn("android.permission.FOREGROUND_SERVICE_DATA_SYNC", manifest)
@@ -90,6 +100,11 @@ class AndroidWebPreparationTests(unittest.TestCase):
         self.assertIn("requestNotificationPermissionIfNeeded()", bridge)
         self.assertIn("WebView.RENDERER_PRIORITY_BOUND", bridge)
         self.assertIn("setWebViewPriorityForWork(true)", bridge)
+        self.assertIn("localProxyCategories", bridge)
+        self.assertIn("localProxyBlockedDomains", bridge)
+        self.assertIn("localProxyCategories", bootstrap)
+        self.assertIn("localProxyBlockedDomains", bootstrap)
+        self.assertIn('document.body.classList.add("android-app")', bootstrap)
 
 
 if __name__ == "__main__":

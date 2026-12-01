@@ -17,6 +17,20 @@ CATALOG_LIMIT = 1024 * 1024
 EXPORT_LIMIT = 0xFFFFFFFF
 URL_LIMIT = 12_288
 YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+LOCAL_FILTER_CATEGORIES = frozenset({"catalog", "youtube", "audio"})
+DOMAIN_NAME = re.compile(
+    r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+YOUTUBE_NETWORK_DOMAINS = (
+    "youtube.com",
+    "youtubei.googleapis.com",
+    "youtube.googleapis.com",
+    "youtube-nocookie.com",
+    "youtu.be",
+    "googlevideo.com",
+    "ytimg.com",
+)
 STATIC_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".html": "text/html; charset=utf-8",
@@ -169,6 +183,90 @@ def parse_proxy(headers) -> dict[str, str] | None:
     return {"url": url, "request_url": f"{parts.scheme}://{authority}"}
 
 
+def parse_local_filters(headers) -> dict[str, set[str]]:
+    marker = _single_header(headers, "X-Trackport-Local-Filters")
+    category_header = _single_header(headers, "X-Trackport-Allow-Categories")
+    domain_header = _single_header(headers, "X-Trackport-Block-Domains")
+    if marker is None and category_header is None and domain_header is None:
+        return {"categories": set(LOCAL_FILTER_CATEGORIES), "blocked_domains": set()}
+    if marker != "1" or category_header is None or domain_header is None:
+        raise RequestProblem(
+            400, "Bad Request", "Invalid on-device filter settings."
+        )
+
+    categories = [] if category_header == "" else category_header.split(",")
+    if (
+        len(categories) != len(set(categories))
+        or any(category not in LOCAL_FILTER_CATEGORIES for category in categories)
+    ):
+        raise RequestProblem(
+            400, "Bad Request", "Invalid on-device category settings."
+        )
+
+    if len(domain_header) > 2048:
+        raise RequestProblem(
+            400, "Bad Request", "On-device domain rules are too long."
+        )
+    blocked_domains = [] if domain_header == "" else domain_header.split(",")
+    normalized_domains = [domain.lower().rstrip(".") for domain in blocked_domains]
+    if (
+        len(normalized_domains) > 50
+        or len(normalized_domains) != len(set(normalized_domains))
+        or any(not DOMAIN_NAME.fullmatch(domain) for domain in normalized_domains)
+    ):
+        raise RequestProblem(
+            400, "Bad Request", "Invalid on-device blocked-domain settings."
+        )
+    return {
+        "categories": set(categories),
+        "blocked_domains": set(normalized_domains),
+    }
+
+
+def _require_category(filters: dict[str, set[str]], category: str) -> None:
+    if category not in filters["categories"]:
+        labels = {
+            "catalog": "Catalog metadata",
+            "youtube": "YouTube search and resolution",
+            "audio": "Audio downloads",
+        }
+        raise RequestProblem(
+            403,
+            "Blocked by On-device Filter",
+            f"{labels.get(category, 'This request')} is disabled in on-device filters.",
+        )
+
+
+def _is_domain_blocked(host: str, filters: dict[str, set[str]]) -> bool:
+    normalized = host.lower().rstrip(".")
+    return any(
+        normalized == domain or normalized.endswith("." + domain)
+        for domain in filters["blocked_domains"]
+    )
+
+
+def _require_host_allowed(host: str, filters: dict[str, set[str]]) -> None:
+    if _is_domain_blocked(host, filters):
+        safe_host = host[:253]
+        raise RequestProblem(
+            403,
+            "Blocked by On-device Filter",
+            f"The domain {safe_host} is blocked by an on-device rule.",
+        )
+
+
+def _require_domain_allowed(value: str, filters: dict[str, set[str]]) -> None:
+    host = urlsplit(value).hostname
+    if not host:
+        raise RequestProblem(400, "Bad Request", "The destination has no valid domain.")
+    _require_host_allowed(host, filters)
+
+
+def _require_youtube_domains_allowed(filters: dict[str, set[str]]) -> None:
+    for host in YOUTUBE_NETWORK_DOMAINS:
+        _require_host_allowed(host, filters)
+
+
 def _session(proxy: dict[str, str] | None) -> requests.Session:
     import requests
 
@@ -188,6 +286,7 @@ def _fetch_to_file(
     limit: int,
     timeout: int,
     headers: dict[str, str] | None = None,
+    local_filters: dict[str, set[str]] | None = None,
 ) -> tuple[Path, int]:
     try:
         import requests
@@ -205,11 +304,16 @@ def _fetch_to_file(
             "Enter a valid direct HTTPS download URL, or use the Track link tab.",
         )
 
+    filters = local_filters or {
+        "categories": set(LOCAL_FILTER_CATEGORIES),
+        "blocked_domains": set(),
+    }
     session = _session(proxy)
     current = value
     response = None
     try:
         for redirects in range(7):
+            _require_domain_allowed(current, filters)
             response = session.get(
                 current,
                 headers=headers or {},
@@ -304,9 +408,15 @@ def _fetch_to_file(
 
 
 def _read_small_response(
-    value: str, proxy: dict[str, str] | None, cache_dir: Path, limit: int = CATALOG_LIMIT
+    value: str,
+    proxy: dict[str, str] | None,
+    cache_dir: Path,
+    limit: int = CATALOG_LIMIT,
+    local_filters: dict[str, set[str]] | None = None,
 ) -> bytes:
-    path, _ = _fetch_to_file(value, proxy, cache_dir, limit, 18)
+    path, _ = _fetch_to_file(
+        value, proxy, cache_dir, limit, 18, local_filters=local_filters
+    )
     try:
         return path.read_bytes()
     finally:
@@ -329,11 +439,23 @@ def _yt_dlp_options(proxy: dict[str, str] | None) -> dict:
     return options
 
 
-def search_youtube(query: str, proxy: dict[str, str] | None) -> bytes:
+def search_youtube(
+    query: str,
+    proxy: dict[str, str] | None,
+    local_filters: dict[str, set[str]] | None = None,
+) -> bytes:
     if not query or len(query) > 700 or any(ord(char) < 32 or ord(char) == 127 for char in query):
         raise RequestProblem(
             400, "Bad Request", "Enter a track title to search YouTube."
         )
+    filters = local_filters or {
+        "categories": set(LOCAL_FILTER_CATEGORIES),
+        "blocked_domains": set(),
+    }
+    _require_category(filters, "youtube")
+    _require_youtube_domains_allowed(filters)
+    if proxy:
+        _require_domain_allowed(proxy["url"], filters)
     try:
         from yt_dlp import YoutubeDL
 
@@ -379,9 +501,21 @@ def search_youtube(query: str, proxy: dict[str, str] | None) -> bytes:
         raise RequestProblem(502, "YouTube Search Failed", message)
 
 
-def resolve_youtube(value: str, proxy: dict[str, str] | None) -> tuple[str, dict[str, str]]:
+def resolve_youtube(
+    value: str,
+    proxy: dict[str, str] | None,
+    local_filters: dict[str, set[str]] | None = None,
+) -> tuple[str, dict[str, str]]:
     if not youtube_video_id(value):
         raise RequestProblem(400, "Bad Request", "Choose a valid YouTube match.")
+    filters = local_filters or {
+        "categories": set(LOCAL_FILTER_CATEGORIES),
+        "blocked_domains": set(),
+    }
+    _require_category(filters, "youtube")
+    _require_youtube_domains_allowed(filters)
+    if proxy:
+        _require_domain_allowed(proxy["url"], filters)
     try:
         from yt_dlp import YoutubeDL
 
@@ -392,6 +526,7 @@ def resolve_youtube(value: str, proxy: dict[str, str] | None) -> tuple[str, dict
             raise RequestProblem(
                 502, "Invalid Stream URL", "yt-dlp did not return a valid HTTPS audio stream."
             )
+        _require_domain_allowed(stream_url, filters)
         stream_headers = info.get("http_headers") or {}
         return stream_url, {
             str(key): str(val)
@@ -563,9 +698,12 @@ def _make_handler(web_root: Path, cache_dir: Path):
                 }:
                     raise RequestProblem(404, "Not Found", "Unknown action.")
                 proxy = parse_proxy(self.headers)
+                local_filters = parse_local_filters(self.headers)
+                if proxy:
+                    _require_domain_allowed(proxy["url"], local_filters)
 
                 if self.path == "/api/youtube-search":
-                    result = search_youtube(value, proxy)
+                    result = search_youtube(value, proxy, local_filters)
                     self._respond(
                         200,
                         "OK",
@@ -586,7 +724,12 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         )
                     started = time.monotonic()
                     path, _ = _fetch_to_file(
-                        value, proxy, cache_dir, CATALOG_LIMIT, 18
+                        value,
+                        proxy,
+                        cache_dir,
+                        CATALOG_LIMIT,
+                        18,
+                        local_filters=local_filters,
                     )
                     path.unlink(missing_ok=True)
                     self._message(
@@ -597,13 +740,19 @@ def _make_handler(web_root: Path, cache_dir: Path):
                     return
 
                 if self.path == "/api/catalog":
+                    _require_category(local_filters, "catalog")
                     if not valid_catalog_url(value):
                         raise RequestProblem(
                             400,
                             "Bad Request",
                             "Enter a valid catalog URL.",
                         )
-                    result = _read_small_response(value, proxy, cache_dir)
+                    result = _read_small_response(
+                        value,
+                        proxy,
+                        cache_dir,
+                        local_filters=local_filters,
+                    )
                     self._respond(
                         200,
                         "OK",
@@ -613,8 +762,11 @@ def _make_handler(web_root: Path, cache_dir: Path):
                     )
                     return
 
+                _require_category(local_filters, "audio")
                 if youtube_video_id(value):
-                    value, stream_headers = resolve_youtube(value, proxy)
+                    value, stream_headers = resolve_youtube(
+                        value, proxy, local_filters
+                    )
                 else:
                     stream_headers = {}
                     if not valid_audio_url(value):
@@ -624,7 +776,13 @@ def _make_handler(web_root: Path, cache_dir: Path):
                             "Enter a valid direct HTTPS download URL, or use the Track link tab.",
                         )
                 path, _ = _fetch_to_file(
-                    value, proxy, cache_dir, AUDIO_LIMIT, 300, stream_headers
+                    value,
+                    proxy,
+                    cache_dir,
+                    AUDIO_LIMIT,
+                    300,
+                    stream_headers,
+                    local_filters,
                 )
                 self._respond(
                     200,
