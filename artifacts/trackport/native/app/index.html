@@ -117,6 +117,12 @@
             <div class="playlist-tools">
               <label class="filter-toggle"><input id="playlist-select-all" type="checkbox"> Select all</label>
               <button id="playlist-batch" class="primary" type="button" disabled>Find matches</button>
+              <button id="playlist-auto" class="secondary" type="button" disabled>Auto-download best matches</button>
+            </div>
+            <p class="hint">Auto-download uses the first YouTube search result for each selected track without review, then renders them. Check the finished recordings and tap Save MP3 or Save ZIP; Android will ask where to save.</p>
+            <div id="playlist-auto-status" class="playlist-auto-status" hidden>
+              <p id="playlist-auto-msg" role="status"></p>
+              <button id="playlist-auto-cancel" class="text-btn" type="button">Cancel search</button>
             </div>
             <ul id="playlist-tracks" class="alt-results"></ul>
             <section id="playlist-review" class="playlist-review" hidden aria-labelledby="playlist-review-title">
@@ -129,7 +135,7 @@
               <button id="playlist-review-add" class="primary" type="button" disabled>Add chosen to queue</button>
             </section>
           </section>
-          <p class="hint">Links and files import track details only. Choose each track to attach audio you have or review an alternate source. Apple Music and Spotify streams are not downloaded.</p>
+          <p class="hint">Links and files import track details only. Choose each track to attach audio you have or review an alternate source; the optional auto-download uses the first YouTube result. Apple Music and Spotify streams are not downloaded.</p>
           <p id="playlist-error" class="feedback" role="status" hidden></p>
         </div>
         <input id="picker" type="file"
@@ -232,9 +238,9 @@
       You can also search for a YouTube alternative and choose a result yourself. Apple Music and Spotify
       streams remain metadata-only; subscription offline downloads play inside their respective apps.</p>
     <h3>Playlist links</h3>
-    <p>On Android, paste a public Spotify, Apple Music or YouTube playlist link in the Playlist tab. Trackport reads the track list on this device, through your proxy or Tor when enabled. Shared Spotify and Apple Music pages list up to 100 tracks; import a playlist file for longer playlists. Private playlists are not supported. Tick tracks or Select all to download several: YouTube playlist videos go straight to the queue, and other tracks get a review list where you pick each YouTube match yourself.</p>
+    <p>On Android, paste a public Spotify, Apple Music or YouTube playlist link in the Playlist tab. Trackport reads the track list on this device, through your proxy or Tor when enabled. Shared Spotify and Apple Music pages list up to 100 tracks; import a playlist file for longer playlists. Private playlists are not supported. Tick tracks or Select all to download several: YouTube playlist videos go straight to the queue, and other tracks get a review list where you pick each YouTube match yourself. Or use Auto-download best matches to select the first YouTube search result and render the selected tracks without review. Check the finished recordings, then tap Save MP3 or Save ZIP; Android asks where to save.</p>
     <h3>Import a playlist file</h3>
-    <p>Choose a Spotify CSV export, Apple Music library/playlist XML export, or M3U file. Track details are parsed on this device and are not uploaded. Use tracks one at a time to attach audio you have or review an alternate source; the import does not fetch provider audio or automatically choose matches.</p>
+    <p>Choose a Spotify CSV export, Apple Music library/playlist XML export, or M3U file. Track details are parsed on this device and are not uploaded. Use tracks one at a time to attach audio you have or review an alternate source. The optional Auto-download best matches action uses the first YouTube result; the import does not fetch Apple Music or Spotify audio.</p>
     <h3>Formats and storage</h3>
     <p>New encodes use mono or stereo at 44.1 kHz. Existing MP3s copy exactly. Format decoding depends on
       your browser. Full audio stays on this computer. Download URLs go to their hosts, and catalog

@@ -934,13 +934,33 @@ dialog p+p {
 
 .playlist-tools {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: stretch;
+  flex-direction: column;
   gap: 10px;
   margin-bottom: 10px
 }
 
 .playlist-tools .filter-toggle {
+  margin: 0
+}
+
+.playlist-auto-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  margin-bottom: 12px;
+  border: 1px solid #cdd7c5;
+  border-radius: 5px;
+  background: #f4f7f1
+}
+
+.playlist-auto-status[hidden] {
+  display: none
+}
+
+.playlist-auto-status p {
   margin: 0
 }
 

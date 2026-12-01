@@ -129,9 +129,12 @@
     }
   };
 
-  let importedPlaylist = null, importedPlaylistNote = "";
+  let importedPlaylist = null, importedPlaylistNote = "", autoTask = null;
 
   function renderPlaylist() {
+    autoTask?.abort();
+    autoTask = null;
+    el("playlist-auto-status").hidden = true;
     const playlist = importedPlaylist?.playlists[Number(el("playlist-select").value) || 0],
       list = el("playlist-tracks");
     list.textContent = "";
@@ -188,7 +191,8 @@
      track gets a review list of YouTube matches; nothing is preselected and
      only the matches the user picks are queued. */
   const REVIEW_LIMIT = 500, VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
-  let playlistSelection = new Set(), reviewTask = null, reviewPicks = new Map(), reviewSources = [];
+  let playlistSelection = new Set(), reviewTask = null, reviewPicks = new Map(),
+    reviewSources = [];
 
   function currentPlaylist() {
     return importedPlaylist?.playlists[Number(el("playlist-select").value) || 0] || null;
@@ -210,7 +214,7 @@
   }
   const hasVideo = track => VIDEO_ID.test(track.videoId || "");
   function queueVideo(track) {
-    add({
+    return add({
       url: "https://www.youtube.com/watch?v=" + track.videoId,
       ref: trackRef(track),
       youtubeMatch: {
@@ -234,13 +238,19 @@
   function updatePlaylistTools() {
     const playlist = currentPlaylist(), total = playlist ? playlist.tracks.length : 0,
       tracks = selectedTracks(), count = tracks.length, all = el("playlist-select-all"),
-      batch = el("playlist-batch");
+      batch = el("playlist-batch"), auto = el("playlist-auto"),
+      busy = !!reviewTask || !!autoTask || active;
     all.checked = total > 0 && count === total;
     all.indeterminate = count > 0 && count < total;
-    batch.disabled = count === 0 || !!reviewTask;
+    all.disabled = busy;
+    batch.disabled = count === 0 || busy;
+    auto.disabled = count === 0 || busy;
     const direct = tracks.filter(hasVideo).length, search = count - direct;
     batch.textContent = !count ? "Find matches" : !search ? "Add " + count + " to queue" :
       "Find matches for " + Math.min(search, REVIEW_LIMIT) + (direct ? " · add " + direct : "");
+    for (const box of el("playlist-tracks").querySelectorAll("input[type=checkbox]")) {
+      box.disabled = busy;
+    }
   }
   el("playlist-select-all").onchange = () => {
     const playlist = currentPlaylist(), on = el("playlist-select-all").checked;
@@ -345,7 +355,7 @@
   }
   el("playlist-batch").onclick = () => {
     const playlist = currentPlaylist(), indexes = selectedIndexes();
-    if (!playlist || !indexes.length) return;
+    if (!playlist || !indexes.length || reviewTask || autoTask) return;
     const direct = indexes.filter(index => hasVideo(playlist.tracks[index])),
       search = indexes.filter(index => !hasVideo(playlist.tracks[index]));
     for (const index of direct) queueVideo(playlist.tracks[index]);
@@ -365,6 +375,97 @@
     }
     msg("playlist-msg", note);
     updatePlaylistTools();
+  };
+  function autoStatus(text, searching) {
+    el("playlist-auto-status").hidden = false;
+    el("playlist-auto-msg").textContent = text;
+    el("playlist-auto-cancel").textContent = searching ? "Cancel search" : "Dismiss";
+  }
+  async function autoDownloadSelected() {
+    const playlist = currentPlaylist(), allIndexes = selectedIndexes();
+    if (!playlist || !allIndexes.length || reviewTask || autoTask || active || closed) return;
+    const indexes = allIndexes.slice(0, REVIEW_LIMIT),
+      remaining = allIndexes.length - indexes.length,
+      direct = indexes.filter(index => hasVideo(playlist.tracks[index])),
+      searches = indexes.filter(index => !hasVideo(playlist.tracks[index])),
+      task = new AbortController();
+    autoTask = task;
+    updatePlaylistTools();
+    let done = 0, failed = 0, missing = 0, next = 0;
+    const matches = [];
+    const progress = () => autoStatus(
+      "Searching " + done + " of " + searches.length + " tracks; " +
+      (matches.length + direct.length) + " ready so far." +
+      (remaining ? " " + remaining + " beyond this round remain selected." : ""),
+      true
+    );
+    progress();
+    async function worker() {
+      while (!task.signal.aborted && next < searches.length) {
+        const index = searches[next++], track = playlist.tracks[index];
+        try {
+          const results = await YouTube.search(track, task.signal);
+          if (results.length) matches.push({ index, track, match: results[0] });
+          else missing++;
+        } catch (error) {
+          if (task.signal.aborted) return;
+          failed++;
+        }
+        done++;
+        if (autoTask === task) progress();
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    if (autoTask !== task) return;
+    autoTask = null;
+    if (task.signal.aborted) {
+      autoStatus("Search cancelled. Nothing was added; your selection is unchanged.", false);
+      updatePlaylistTools();
+      return;
+    }
+    const queued = [], completedIndexes = [],
+      resolved = [
+        ...direct.map(index => ({ index, track: playlist.tracks[index] })),
+        ...matches
+      ].sort((a, b) => a.index - b.index);
+    for (const { index, track, match } of resolved) {
+      queued.push(match ? add({
+        url: "https://www.youtube.com/watch?v=" + match.id,
+        ref: trackRef(track),
+        youtubeMatch: match
+      }) : queueVideo(track));
+      completedIndexes.push(index);
+    }
+    unselect(completedIndexes);
+    refresh();
+    updatePlaylistTools();
+    const outcome = [];
+    if (matches.length) outcome.push("Used the first YouTube result for " + matches.length +
+      (matches.length === 1 ? " track." : " tracks."));
+    if (direct.length) outcome.push("Added " + direct.length + " YouTube playlist " +
+      (direct.length === 1 ? "video" : "videos") + " directly.");
+    if (!outcome.length) outcome.push("No tracks were added.");
+    if (missing) outcome.push(missing + (missing === 1 ? " track had" : " tracks had") +
+      " no results.");
+    if (failed) outcome.push(failed + (failed === 1 ? " search failed." : " searches failed."));
+    if (missing || failed) outcome.push("Those tracks remain selected.");
+    if (remaining) outcome.push(remaining + " more remain selected for the next round.");
+    autoStatus(
+      outcome.join(" "),
+      false
+    );
+    if (queued.length) {
+      el("queue-title").scrollIntoView({ block: "start" });
+      await runQueue(queued);
+    }
+  }
+  el("playlist-auto").onclick = autoDownloadSelected;
+  el("playlist-auto-cancel").onclick = () => {
+    if (autoTask) {
+      autoTask.abort();
+      return;
+    }
+    el("playlist-auto-status").hidden = true;
   };
   el("playlist-review-cancel").onclick = () => {
     closeReview();
@@ -467,6 +568,9 @@
   el("playlist-select").onchange = renderPlaylist;
   el("clear-playlist").onclick = () => {
     closeReview();
+    autoTask?.abort();
+    autoTask = null;
+    el("playlist-auto-status").hidden = true;
     importedPlaylist = null;
     importedPlaylistNote = "";
     el("playlist-picker").value = "";
@@ -536,6 +640,7 @@
     j.label = j.ref?.title || trimExt(basename(j));
     jobs.push(j);
     msg("queue-msg", "");
+    return j;
   }
 
   function addFiles(files, ref) {
@@ -755,10 +860,10 @@
       "). Check the attached version.";
     j.percent = undefined;
   }
-  el("run").onclick = async () => {
+  async function runQueue(onlyJobs = null) {
     if (active || closed) return;
     const bitrate = Number(el("quality").value),
-      batch = jobs.filter(j => j.state === "queued" || j.state === "error");
+      batch = (onlyJobs || jobs).filter(j => j.state === "queued" || j.state === "error");
     if (!batch.length) return;
     if (!setNativeWork(true, "Preparing exports…")) {
       msg("queue-msg",
@@ -766,6 +871,7 @@
       return;
     }
     active = true;
+    updatePlaylistTools();
     controller = new AbortController();
     const signal = controller.signal;
     msg("queue-msg", "");
@@ -791,11 +897,14 @@
       controller = null;
       setNativeWork(false, "");
       refresh();
-      const ready = jobs.filter(j => j.state === "ready").length;
-      msg("queue-msg", (stopped ? "Stopped. " : "") + ready + " of " + jobs.length +
+      updatePlaylistTools();
+      const ready = batch.filter(j => j.state === "ready").length,
+        total = onlyJobs ? batch.length : jobs.length;
+      msg("queue-msg", (stopped ? "Stopped. " : "") + ready + " of " + total +
         " ready to save.");
     }
-  };
+  }
+  el("run").onclick = () => runQueue();
   el("stop").onclick = () => {
     controller?.abort();
     el("stop").disabled = true;
