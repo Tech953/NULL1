@@ -70,3 +70,17 @@ mtime_ms = 1796140408000
 storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/16a06599-4c87-488e-9f08-0913ac7c6b39/6f04df9b-dfeb-41b0-a38a-60c57449cd63"
 storage_version_token = "1796140442680898"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "yDcP3gPczJzehFiGz9LUQ"
+uri = "file://generated-artifacts/trackport-orbot/Trackport-Android-orbot-test.apk"
+type = "unspecified"
+title = "Trackport Android test APK — Install Orbot button"
+description = "Debug APK built by GitHub Actions from commit fe40bd1. Adds an Install/Open Orbot button next to Use Tor and Check Tor."
+logical_id = "fc161c60-1c5e-438d-8f80-1e0838323404"
+content_hash = "sha256:18bed031e534d785ba52467038335f35b9d239b0998de0a66755e7aa2dc95311"
+size = 46053466
+mtime_ms = 1796140888000
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/fc161c60-1c5e-438d-8f80-1e0838323404/d61c05e3-7157-4a23-b3a2-c528cd2513b0"
+storage_version_token = "1796140916928993"
+content_type = "application/octet-stream"
