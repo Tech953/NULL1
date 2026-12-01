@@ -98,3 +98,17 @@ mtime_ms = 1796142268000
 storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/74028c58-8eb1-486c-b8f6-9f056054b438/c467a8dc-5c5b-4a7f-b3ea-f79e71460cb4"
 storage_version_token = "1796142294380452"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "dmRzAzQHdIb3uWelMJiTd"
+uri = "file://generated-artifacts/trackport-playlist-batch/Trackport-Android-playlist-download-test.apk"
+type = "unspecified"
+title = "Trackport Android test APK — whole/partial playlist downloads"
+description = "Debug APK built by GitHub Actions from commit 9e8d433. Tick tracks or Select all; YouTube playlist videos queue directly, other tracks get a match review list."
+logical_id = "3dc146eb-c975-4dcf-8121-88dde03f899a"
+content_hash = "sha256:bb0df5230910428a1d3b6b9058d379f3977e23016b25870140bc3114bb20af14"
+size = 46073382
+mtime_ms = 1796142700000
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/3dc146eb-c975-4dcf-8121-88dde03f899a/6791b409-f6cc-4fd5-9b08-695c224dbbe0"
+storage_version_token = "1796142739933185"
+content_type = "application/octet-stream"
