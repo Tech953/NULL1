@@ -56,3 +56,17 @@ mtime_ms = 1796139876000
 storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/0a2d80d2-9a6e-4278-b116-a46ecdf7ced5/9ed88170-1888-43f4-9d4b-c83e1dce19b9"
 storage_version_token = "1796139924803797"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "5C0_t--g2NWiKD1LSj8BA"
+uri = "file://generated-artifacts/trackport-tor/Trackport-Android-tor-test.apk"
+type = "unspecified"
+title = "Trackport Android test APK — free Tor (Orbot) option"
+description = "Debug APK built by GitHub Actions from commit 56176ed. Adds Use Tor (Orbot) and Check Tor, on top of playlist import and on-device filters."
+logical_id = "16a06599-4c87-488e-9f08-0913ac7c6b39"
+content_hash = "sha256:f2792b9dbd3a80d64ace5af78f23fb8135c977346f35e8a3cbbadd32e5c6074b"
+size = 46053334
+mtime_ms = 1796140408000
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:9bdc69bc-63f9-4d0d-acb3-04e607270574/16a06599-4c87-488e-9f08-0913ac7c6b39/6f04df9b-dfeb-41b0-a38a-60c57449cd63"
+storage_version_token = "1796140442680898"
+content_type = "application/octet-stream"
