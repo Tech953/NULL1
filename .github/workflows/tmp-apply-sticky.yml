@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - .github/workflows/tmp-apply-sticky.yml
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
