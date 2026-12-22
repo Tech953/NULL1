@@ -191,7 +191,8 @@
           <p class="hint">The backup route is off by default. When it is on and the proxy fails or YouTube refuses a request,
             Trackport retries that request once without the proxy, and the result shows “Backup route: direct connection”.
             When the proxy download of a YouTube stream fails, Trackport resolves the stream again for the direct try.
-            Trackport also tries other YouTube clients when YouTube blocks one client.
+            Trackport also tries other YouTube clients when YouTube blocks one client. Trackport remembers the client
+            and route that worked and tries them first for later requests, then checks the proxy again.
             The proxy test and Tor check never use the backup route. When it is off, Trackport stops with an error
             and does not reveal your network address.</p>
           <section id="local-filter" class="local-filter" aria-labelledby="local-filter-title" hidden>
@@ -262,8 +263,9 @@
       is off by default: when you turn it on, Trackport retries a failed proxy request once without the
       proxy and marks the result “Backup route: direct connection”. When a proxy download of a YouTube
       stream fails, Trackport resolves the stream again for the direct try. Trackport also tries other
-      YouTube clients when YouTube blocks one client. When the backup route is off, Trackport shows an
-      error instead of connecting directly.</p>
+      YouTube clients when YouTube blocks one client, and remembers the client and route that worked
+      for later requests. When the backup route is off, Trackport shows an error instead of connecting
+      directly.</p>
     <p>On Android, the Proxy section also has on-device request filters. They block Trackport's own
       requests by category or domain on this device; they do not change your network address.</p>
     <p>Closing this tab discards the queue. Save your exports first, then choose End session or close the
