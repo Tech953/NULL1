@@ -242,6 +242,8 @@ def parse_backup_route(headers) -> bool:
 ROUTE_SKIP_LIMIT = 4
 _route_lock = threading.Lock()
 _route_direct_skip = 0
+_route_proxy_key = None
+_route_proxy_known = False
 
 
 def _take_direct_first() -> bool:
@@ -263,11 +265,29 @@ def _remember_route(direct_first: bool, direct: bool) -> None:
             _route_direct_skip = ROUTE_SKIP_LIMIT
 
 
+def _note_proxy_settings(proxy) -> None:
+    """Forget the remembered direct route when the proxy settings change.
+
+    Settings arrive on every request as headers. A new URL, new credentials,
+    proxy off, or proxy on again must all try the proxy first.
+    """
+    global _route_direct_skip, _route_proxy_key, _route_proxy_known
+    key = None if not proxy else (proxy.get("url"), proxy.get("request_url"))
+    with _route_lock:
+        if not _route_proxy_known or key != _route_proxy_key:
+            _route_proxy_known = True
+            _route_proxy_key = key
+            _route_direct_skip = 0
+
+
 def _reset_contingency_memory() -> None:
-    """Forget the remembered client and route. Used by tests."""
+    """Forget the remembered client, route and proxy settings. Used by tests."""
     global _route_direct_skip, _youtube_client_hint
+    global _route_proxy_key, _route_proxy_known
     with _route_lock:
         _route_direct_skip = 0
+        _route_proxy_key = None
+        _route_proxy_known = False
     with _youtube_client_lock:
         _youtube_client_hint = None
 
@@ -1181,6 +1201,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                 proxy = parse_proxy(self.headers)
                 backup = parse_backup_route(self.headers)
                 local_filters = parse_local_filters(self.headers)
+                _note_proxy_settings(proxy)
                 if proxy:
                     _require_domain_allowed(proxy["url"], local_filters)
 

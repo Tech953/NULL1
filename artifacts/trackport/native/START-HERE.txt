@@ -86,7 +86,9 @@ When the proxy download of a YouTube stream fails, Trackport resolves the
 stream again for the direct try. Trackport also tries other YouTube clients
 when YouTube blocks one client. Trackport remembers the client and route
 that worked and tries them first for later requests, then checks the proxy
-again. The proxy test and Tor check never use the backup route.
+again. A change to the proxy URL, credentials, or on/off switch clears the
+route memory, so the proxy is tried first again. The proxy test and Tor check
+never use the backup route.
 
 Contents
 

@@ -726,6 +726,58 @@ class TrackportServerTests(unittest.TestCase):
         self.assertTrue(direct)
         self.assertEqual(calls, [True, False])
 
+    def test_changed_proxy_settings_forget_the_direct_route(self):
+        proxy_a = {
+            "url": "socks5h://127.0.0.1:9050",
+            "request_url": "socks5h://127.0.0.1:9050",
+        }
+        proxy_b = {
+            "url": "socks5h://127.0.0.1:9150",
+            "request_url": "socks5h://127.0.0.1:9150",
+        }
+        proxy_auth = {
+            "url": proxy_a["url"],
+            "request_url": "socks5h://user:secret@127.0.0.1:9050",
+        }
+        calls = []
+
+        def proxy_blocked(p):
+            calls.append(p is not None)
+            if p:
+                raise server.RequestProblem(
+                    502, "Blocked", "Blocked through the proxy."
+                )
+            return "ok"
+
+        def try_route(proxy):
+            calls.clear()
+            result, direct = server._run_with_backup(proxy, True, proxy_blocked)
+            self.assertEqual(result, "ok")
+            self.assertTrue(direct)
+            return list(calls)
+
+        server._note_proxy_settings(proxy_a)
+        self.assertEqual(try_route(proxy_a), [True, False])
+
+        # Same settings keep the remembered direct route.
+        server._note_proxy_settings(proxy_a)
+        self.assertEqual(try_route(proxy_a), [False])
+
+        # A new proxy URL must be tried first.
+        server._note_proxy_settings(proxy_b)
+        self.assertEqual(try_route(proxy_b), [True, False])
+
+        # New credentials for the same URL must be tried first.
+        server._note_proxy_settings(proxy_auth)
+        self.assertEqual(try_route(proxy_auth), [True, False])
+
+        # Turning the proxy off clears the memory, so turning it on again
+        # tries the proxy first.
+        server._note_proxy_settings(None)
+        self.assertEqual(server._route_direct_skip, 0)
+        server._note_proxy_settings(proxy_auth)
+        self.assertEqual(try_route(proxy_auth), [True, False])
+
     def test_youtube_search_uses_backup_route_when_enabled(self):
         seen = []
 

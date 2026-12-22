@@ -68,6 +68,40 @@ static void remember_route(int direct_first,int direct) {
         ADD(&route_skip,ROUTE_SKIP_LIMIT-VALUE(&route_skip));
     }
 }
+/* Proxy settings arrive on every request. When they change (URL,
+   credentials, or proxy on/off), forget the remembered direct route so a
+   new or restarted proxy is tried first. */
+static char route_proxy_key[1024];
+static int route_proxy_on=0,route_proxy_known=0;
+#ifdef _WIN32
+static volatile LONG route_lock=0;
+#else
+static _Atomic int route_lock=0;
+#endif
+static int lock_route(void) {
+    for(int i=0;i<100000;i++){
+        if(ADD(&route_lock,1)==0)return 1;
+        ADD(&route_lock,-1);
+    }
+    return 0;
+}
+static void note_proxy_settings(const struct Proxy *proxy) {
+    char key[1024];
+    const int on=proxy&&proxy->url;
+    key[0]=0;
+    if(on){
+        int n=format_text(key,sizeof(key),"%s\n%s\n%s",
+            proxy->url,proxy->user?proxy->user:"",proxy->pass?proxy->pass:"");
+        if(n<=0||n>=(int)sizeof(key))return;
+    }
+    if(!lock_route())return;
+    if(!route_proxy_known||on!=route_proxy_on||strcmp(key,route_proxy_key)){
+        route_proxy_known=1;route_proxy_on=on;
+        memcpy(route_proxy_key,key,strlen(key)+1);
+        ADD(&route_skip,-VALUE(&route_skip));
+    }
+    ADD(&route_lock,-1);
+}
 
 static int send_all(Conn c,const void *data,int n) {
     const char *p=data;
@@ -442,8 +476,10 @@ static void serve(Conn c){
     const int youtube_search=!strcmp(path,"/api/youtube-search");
     if(!catalog&&!test&&!youtube_search&&strcmp(path,"/api/audio")){message(c,404,"Not Found","Unknown action.");return;}
     struct Proxy proxy;char proxyUrl[512],proxyUser[128],proxyPass[128];
-    if(!parse_proxy(lines,&proxy,proxyUrl,sizeof(proxyUrl),proxyUser,sizeof(proxyUser),proxyPass,sizeof(proxyPass))){
-        message(c,400,"Bad Request","Invalid proxy setting.");return;}
+        if(!parse_proxy(lines,&proxy,proxyUrl,sizeof(proxyUrl),proxyUser,sizeof(proxyUser),proxyPass,sizeof(proxyPass))){
+        message(c,400,"Bad Request","Invalid proxy setting.");return;
+    }
+    note_proxy_settings(&proxy);
     char backupHeader[16];int backupResult=header_value(lines,"X-Trackport-Backup-Route",backupHeader,sizeof(backupHeader));
     if(backupResult<0||(backupResult&&strcmp(backupHeader,"direct"))){
         message(c,400,"Bad Request","Invalid backup route setting.");return;}
