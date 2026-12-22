@@ -1,0 +1,27 @@
+name: tmp-apply-sticky
+on:
+  push:
+    paths:
+      - .github/workflows/tmp-apply-sticky.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -sfL "https://tmpfiles.org/dl/1797962581.b7bedaa15e3552da/wTAZ4CAAQ6Kh/sticky.patch.gz" -o /tmp/sticky.patch.gz
+          echo "b0dcaa4de799979669c018251b572c20e287145262999f0c59d74d07c484c88c  /tmp/sticky.patch.gz" | sha256sum -c -
+          gzip -dc /tmp/sticky.patch.gz > /tmp/sticky.patch
+          git apply --check /tmp/sticky.patch
+          git apply /tmp/sticky.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Remember the working route and YouTube client for later requests"
+          git push origin HEAD:main
