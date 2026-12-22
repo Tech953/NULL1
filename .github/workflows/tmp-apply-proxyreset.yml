@@ -16,7 +16,7 @@ jobs:
       - name: Apply patch
         run: |
           set -euo pipefail
-          curl -sfL "https://tmpfiles.org/dl/wcAf4zghxMlk/proxyreset.patch.gz" -o /tmp/proxyreset.patch.gz
+          curl -sfL "https://tmpfiles.org/dl/1797970296.ddb308ac26baa90f/wcAf4zghxMlk/proxyreset.patch.gz" -o /tmp/proxyreset.patch.gz
           echo "c4c8adea62faa0976d7bd723cd72bd082d26fc129487dad1bc855f4793b91536  /tmp/proxyreset.patch.gz" | sha256sum -c -
           gzip -dc /tmp/proxyreset.patch.gz > /tmp/proxyreset.patch
           git apply --check /tmp/proxyreset.patch
