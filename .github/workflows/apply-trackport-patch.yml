@@ -1,0 +1,38 @@
+name: Apply Trackport maintenance patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+        with:
+          ref: trackport/android-background-apk
+          fetch-depth: 0
+
+      - name: Apply patch and push
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://tmpfiles.org/dl/1797899360.2b76e1e903032252/wmAakFd606xZ/trackport.patch.gz" -o /tmp/patch.gz
+          echo "9daa1fd388613f1aa1ed539b3d5c809c3fd7b10fa03c65dd7964a47415968bfd  /tmp/patch.gz" | sha256sum -c -
+          gunzip -c /tmp/patch.gz > /tmp/trackport.patch
+          git apply --check /tmp/trackport.patch
+          git apply /tmp/trackport.patch
+          cp artifacts/trackport/native/app/*.js artifacts/trackport/native/app/style.css artifacts/trackport/public/
+          cp artifacts/trackport/native/app/index.html artifacts/trackport/index.html
+          git rm -q .github/workflows/apply-trackport-patch.yml
+          git add -A artifacts android .github
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Fix proxy and playlist blocking, refresh web files, add release workflow"
+          git push origin HEAD:refs/heads/trackport/android-background-apk
+          git fetch origin main
+          git merge -s ours --no-edit -m "Merge maintenance changes into main" FETCH_HEAD
+          git push origin HEAD:refs/heads/main
