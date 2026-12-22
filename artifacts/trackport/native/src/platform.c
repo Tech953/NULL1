@@ -152,7 +152,7 @@ static int proxy_for_ytdlp(const struct Proxy *p,char *out,size_t cap) {
 
 #define YTDLP_OUTPUT_LIMIT (1024*1024)
 #ifdef _WIN32
-static int begin_ytdlp(FILE *f,char **args,const struct Proxy *proxy,Child *child,int *missing) {
+static int begin_ytdlp(FILE *f,FILE *err,char **args,const struct Proxy *proxy,Child *child,int *missing) {
     wchar_t cmd[18000];char line[16000];size_t used=0;
     char proxy_url[2048];
     if(!proxy_for_ytdlp(proxy,proxy_url,sizeof(proxy_url)))return 0;
@@ -179,29 +179,30 @@ static int begin_ytdlp(FILE *f,char **args,const struct Proxy *proxy,Child *chil
     if(!used||used+1>=sizeof(line))return 0;
     line[used]=0;
     if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,line,-1,cmd,18000))return 0;
-    HANDLE self=GetCurrentProcess(),output=INVALID_HANDLE_VALUE;
+    HANDLE self=GetCurrentProcess(),output=INVALID_HANDLE_VALUE,errors=INVALID_HANDLE_VALUE;
     if(!DuplicateHandle(self,(HANDLE)_get_osfhandle(_fileno(f)),self,&output,0,TRUE,DUPLICATE_SAME_ACCESS))return 0;
+    if(!DuplicateHandle(self,(HANDLE)_get_osfhandle(_fileno(err)),self,&errors,0,TRUE,DUPLICATE_SAME_ACCESS)){CloseHandle(output);return 0;}
     SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE};
     HANDLE nullDevice=CreateFileW(L"NUL",GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,NULL);
-    if(nullDevice==INVALID_HANDLE_VALUE){CloseHandle(output);return 0;}
+    if(nullDevice==INVALID_HANDLE_VALUE){CloseHandle(output);CloseHandle(errors);return 0;}
     STARTUPINFOW si;PROCESS_INFORMATION pi;memset(&si,0,sizeof(si));memset(&pi,0,sizeof(pi));
-    si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=nullDevice;si.hStdError=nullDevice;si.hStdOutput=output;
+    si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=nullDevice;si.hStdError=errors;si.hStdOutput=output;
     BOOL ok=CreateProcessW(NULL,cmd,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,NULL,&si,&pi);
     DWORD error=ok?0:GetLastError();
-    CloseHandle(nullDevice);CloseHandle(output);
+    CloseHandle(nullDevice);CloseHandle(output);CloseHandle(errors);
     if(!ok){if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)*missing=1;return 0;}
     CloseHandle(pi.hThread);*child=pi.hProcess;return 1;
 }
 static int poll_ytdlp(Child child,int *exit_code){return poll_child(child,exit_code);}
 #else
-static int begin_ytdlp(FILE *f,char **args,const struct Proxy *proxy,Child *child,int *missing) {
+static int begin_ytdlp(FILE *f,FILE *err,char **args,const struct Proxy *proxy,Child *child,int *missing) {
     char proxy_url[2048];
     if(!proxy_for_ytdlp(proxy,proxy_url,sizeof(proxy_url)))return 0;
     (void)proxy_url;
     posix_spawn_file_actions_t a;if(posix_spawn_file_actions_init(&a))return 0;
     int bad=posix_spawn_file_actions_adddup2(&a,fileno(f),STDOUT_FILENO)||
-            posix_spawn_file_actions_addopen(&a,STDIN_FILENO,"/dev/null",O_RDONLY,0)||
-            posix_spawn_file_actions_addopen(&a,STDERR_FILENO,"/dev/null",O_WRONLY,0);
+            posix_spawn_file_actions_adddup2(&a,fileno(err),STDERR_FILENO)||
+            posix_spawn_file_actions_addopen(&a,STDIN_FILENO,"/dev/null",O_RDONLY,0);
     int error=bad?EINVAL:posix_spawnp(child,"yt-dlp",&a,NULL,args,environ);
     posix_spawn_file_actions_destroy(&a);
     if(error==ENOENT)*missing=1;
@@ -210,10 +211,37 @@ static int begin_ytdlp(FILE *f,char **args,const struct Proxy *proxy,Child *chil
 static int poll_ytdlp(Child child,int *exit_code){return poll_child(child,exit_code);}
 #endif
 
-static int run_ytdlp(char **args,const struct Proxy *proxy,char *output,size_t capacity,size_t *length,int allow_empty) {
-    FILE *f=stage();if(!f)return 4;
+/* True when text contains phrase, ignoring ASCII letter case. */
+static int has_phrase(const char *text,const char *phrase) {
+    size_t n=strlen(phrase);
+    if(!n)return 1;
+    for(const char *p=text;*p;p++){
+        size_t i=0;
+        while(i<n&&p[i]&&tolower((unsigned char)p[i])==tolower((unsigned char)phrase[i]))i++;
+        if(i==n)return 1;
+    }
+    return 0;
+}
+/* True when yt-dlp stopped on a proxy or network problem. A different
+   YouTube client cannot help then, so the client fallback stops at once. */
+static int ytdlp_network_failure(const char *errors) {
+    static const char *phrases[]={
+        "timed out","timeout","connection refused","connection reset",
+        "unable to connect","unable to download webpage","tunnel connection failed",
+        "proxyerror","proxy error","temporary failure in name resolution",
+        "name or service not known","getaddrinfo","network","remote end closed",
+        "eof occurred","ssl","no route to host"};
+    for(size_t i=0;i<sizeof(phrases)/sizeof(phrases[0]);i++)
+        if(has_phrase(errors,phrases[i]))return 1;
+    return 0;
+}
+/* Runs one yt-dlp command. The first error_capacity bytes of its error
+   output are copied to errors when that buffer is provided. */
+static int run_ytdlp(char **args,const struct Proxy *proxy,char *output,size_t capacity,size_t *length,int allow_empty,char *errors,size_t error_capacity) {
+    FILE *f=stage(),*err=stage();
+    if(!f||!err){if(f)fclose(f);if(err)fclose(err);return 4;}
     Child child;int missing=0;
-    if(!begin_ytdlp(f,args,proxy,&child,&missing)){fclose(f);return missing?1:2;}
+    if(!begin_ytdlp(f,err,args,proxy,&child,&missing)){fclose(f);fclose(err);return missing?1:2;}
     int code=1,reason=0,ticks=0;
     while(!poll_ytdlp(child,&code)){
         if(stage_too_big(f,YTDLP_OUTPUT_LIMIT)){reason=3;abort_child(child);break;}
@@ -234,7 +262,18 @@ static int run_ytdlp(char **args,const struct Proxy *proxy,char *output,size_t c
             else{output[size]=0;*length=(size_t)size;}
         }
     }
-    fclose(f);return reason;
+    fclose(f);
+    if(errors&&error_capacity){
+        errors[0]=0;
+        if(!fseek(err,0,SEEK_END)){
+            long size=ftell(err);
+            if(size>0&&!fseek(err,0,SEEK_SET)){
+                if((size_t)size>=error_capacity)size=(long)error_capacity-1;
+                if(size>0&&fread(errors,1,(size_t)size,err)==(size_t)size)errors[size]=0;
+            }
+        }
+    }
+    fclose(err);return reason;
 }
 
 int ytdlp_search(const char *query,const struct Proxy *proxy,char *output,size_t capacity,size_t *length) {
@@ -248,25 +287,37 @@ int ytdlp_search(const char *query,const struct Proxy *proxy,char *output,size_t
     args[i++]="--retries";args[i++]="1";args[i++]="--extractor-retries";args[i++]="1";
     if(proxy&&proxy->url&&*proxy->url){args[i++]="--proxy";args[i++]=proxy_url;}
     args[i++]="--";args[i++]=search;args[i]=NULL;
-    return run_ytdlp(args,proxy,output,capacity,length,1);
+    char errors[2048];errors[0]=0;
+    return run_ytdlp(args,proxy,output,capacity,length,1,errors,sizeof(errors));
 }
 
 int ytdlp_resolve(const char *watch_url,const struct Proxy *proxy,char *output,size_t capacity,size_t *length) {
+    static const char *clients[]={"android","ios","tv","web_safari"};
     char proxy_url[2048];
     if(!watch_url||strlen(watch_url)>512||!proxy_for_ytdlp(proxy,proxy_url,sizeof(proxy_url)))return 2;
-    char *args[32];int i=0;
-    args[i++]="yt-dlp";args[i++]="--ignore-config";args[i++]="--no-warnings";args[i++]="--no-progress";
-    args[i++]="--get-url";args[i++]="--format";args[i++]="bestaudio/best";args[i++]="--no-playlist";
-    args[i++]="--socket-timeout";args[i++]="15";args[i++]="--retries";args[i++]="1";
-    args[i++]="--extractor-retries";args[i++]="1";args[i++]="--extractor-args";
-    args[i++]="youtube:player_client=android";
-    if(proxy&&proxy->url&&*proxy->url){args[i++]="--proxy";args[i++]=proxy_url;}
-    args[i++]="--";args[i++]=(char *)watch_url;args[i]=NULL;
-    int result=run_ytdlp(args,proxy,output,capacity,length,0);
-    if(!result){
-        size_t n=0;while(n<*length&&output[n]!='\r'&&output[n]!='\n')n++;
-        output[n]=0;*length=n;
-        if(!n)return 2;
+    /* YouTube can refuse one player client while another works. Try the next
+       client only when the failure is not a proxy or network problem. */
+    int result=2;
+    for(size_t c=0;c<sizeof(clients)/sizeof(clients[0]);c++){
+        char client_arg[64];
+        if(snprintf(client_arg,sizeof(client_arg),"youtube:player_client=%s",clients[c])>=(int)sizeof(client_arg))return 2;
+        char *args[32];int i=0;
+        args[i++]="yt-dlp";args[i++]="--ignore-config";args[i++]="--no-warnings";args[i++]="--no-progress";
+        args[i++]="--get-url";args[i++]="--format";args[i++]="bestaudio/best";args[i++]="--no-playlist";
+        args[i++]="--socket-timeout";args[i++]="15";args[i++]="--retries";args[i++]="1";
+        args[i++]="--extractor-retries";args[i++]="1";args[i++]="--extractor-args";
+        args[i++]=client_arg;
+        if(proxy&&proxy->url&&*proxy->url){args[i++]="--proxy";args[i++]=proxy_url;}
+        args[i++]="--";args[i++]=(char *)watch_url;args[i]=NULL;
+        char errors[2048];errors[0]=0;
+        result=run_ytdlp(args,proxy,output,capacity,length,0,errors,sizeof(errors));
+        if(!result){
+            size_t n=0;while(n<*length&&output[n]!='\r'&&output[n]!='\n')n++;
+            output[n]=0;*length=n;
+            if(n)break;
+            result=2;
+        }
+        if(result!=2||ytdlp_network_failure(errors))break;
     }
     return result;
 }

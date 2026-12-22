@@ -19,6 +19,7 @@ EXE_MARKERS = (
     b"X-Proxy-Enabled",
     b"X-Trackport-Backup-Route",
     b"X-Trackport-Route",
+    b"youtube:player_client",
 )
 SOURCE_MARKERS = {
     "source/src/server.c": (
@@ -26,6 +27,11 @@ SOURCE_MARKERS = {
         b"/api/proxy-test",
         b"X-Proxy-Enabled",
         b"X-Trackport-Backup-Route",
+        b"youtube:player_client",
+    ),
+    "source/src/platform.c": (
+        b"youtube:player_client=%s",
+        b"web_safari",
     ),
     "source/app/proxy.js": (
         b"proxyEnabled",

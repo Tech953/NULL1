@@ -318,8 +318,88 @@ class TrackportServerTests(unittest.TestCase):
         self.assertEqual(
             options["extractor_args"]["youtube"]["player_client"], ["android"]
         )
+        self.assertEqual(
+            server._yt_dlp_options(None, "ios")["extractor_args"]["youtube"][
+                "player_client"
+            ],
+            ["ios"],
+        )
         self.assertTrue(options["ignoreconfig"])
         self.assertTrue(options["noplaylist"])
+
+    def test_youtube_resolution_tries_other_clients_after_client_error(self):
+        seen_clients = []
+
+        class ClientYtDlp:
+            def __init__(self, options):
+                self.client = options["extractor_args"]["youtube"][
+                    "player_client"
+                ][0]
+                seen_clients.append(self.client)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                if self.client == "android":
+                    raise RuntimeError(
+                        "ERROR: [youtube] abcdefghijk: Sign in to confirm you are not a bot."
+                    )
+                return {
+                    "url": "https://stream.example/audio",
+                    "http_headers": {"User-Agent": "x"},
+                }
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = ClientYtDlp
+        with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+            stream, headers = server.resolve_youtube(
+                "https://www.youtube.com/watch?v=abcdefghijk", None
+            )
+        self.assertEqual(stream, "https://stream.example/audio")
+        self.assertEqual(headers, {"User-Agent": "x"})
+        self.assertEqual(seen_clients, ["android", "ios"])
+
+    def test_youtube_resolution_stops_client_fallback_on_proxy_error(self):
+        seen_clients = []
+
+        class ProxyFailYtDlp:
+            def __init__(self, options):
+                seen_clients.append(
+                    options["extractor_args"]["youtube"]["player_client"][0]
+                )
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                raise RuntimeError(
+                    "ERROR: Unable to connect to proxy: Connection refused"
+                )
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = ProxyFailYtDlp
+        proxy = {
+            "url": "http://proxy.example:8080",
+            "request_url": "http://proxy.example:8080",
+        }
+        with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+            with self.assertRaises(server.RequestProblem) as error:
+                server._run_with_backup(
+                    proxy,
+                    False,
+                    lambda p: server.resolve_youtube(
+                        "https://www.youtube.com/watch?v=abcdefghijk", p
+                    ),
+                )
+        self.assertEqual(seen_clients, ["android"])
+        self.assertIn("did not connect directly", error.exception.message)
 
     def test_youtube_search_failure_with_proxy_does_not_fall_back(self):
         seen_options = []

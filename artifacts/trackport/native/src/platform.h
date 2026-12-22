@@ -42,7 +42,9 @@ int fetch_file(Conn client, const char *url, int limit, int catalog,
 /* yt-dlp is an optional PATH dependency used only for YouTube alternatives.
    Results are captured in caller-provided buffers and never served as stream
    URLs to the browser. Return 0 on success, 1 if missing, 2 on tool/network
-   failure, 3 on output overflow, or 4 on temporary-file failure. */
+   failure, 3 on output overflow, or 4 on temporary-file failure. Resolution
+   tries the android, ios, tv and web_safari player clients in order and stops
+   at once on a proxy or network failure. */
 int ytdlp_search(const char *query, const struct Proxy *proxy,
                  char *output, size_t capacity, size_t *length);
 int ytdlp_resolve(const char *watch_url, const struct Proxy *proxy,

@@ -14,7 +14,7 @@
 
 const char trackport_feature_markers[] =
     "X-Proxy-Enabled /api/proxy-test /api/youtube-search "
-    "X-Trackport-Backup-Route X-Trackport-Route";
+    "X-Trackport-Backup-Route X-Trackport-Route youtube:player_client";
 
 #define REQUEST_CAP 16384
 #define URL_CAP 12288
@@ -141,6 +141,14 @@ static int parse_proxy(const char *lines,struct Proxy *proxy,char *url,size_t ur
     proxy->url=url;proxy->user=user;proxy->pass=pass;
     return 1;
 }
+static void send_staged(Conn c,FILE *file,int n,int catalog,int direct){
+    if(headers(c,200,"OK",catalog?"application/json":"application/octet-stream",n,NULL,direct)){
+        char buffer[32768];int remaining=n;
+        while(remaining>0){int count=remaining<(int)sizeof(buffer)?remaining:(int)sizeof(buffer);
+            int got=(int)fread(buffer,1,count,file);if(!got||!send_all(c,buffer,got))break;remaining-=got;}
+    }
+    fclose(file);
+}
 static void file_response(Conn c,const char *url,int catalog,const struct Proxy *proxy,int backup,int direct){
     FILE *file=NULL;int n=0,http=0,reason=fetch_file(c,url,catalog?JSON_LIMIT:AUDIO_LIMIT,catalog,proxy,&file,&n,&http);
     /* Backup route: when explicitly enabled and the proxy attempt fails,
@@ -160,12 +168,7 @@ static void file_response(Conn c,const char *url,int catalog,const struct Proxy 
         else message(c,502,"Incomplete Transfer","The source did not return a complete download. Check the link, connection and file permissions, then retry.");
         return;
     }
-    if(headers(c,200,"OK",catalog?"application/json":"application/octet-stream",n,NULL,direct)){
-        char buffer[32768];int remaining=n;
-        while(remaining>0){int count=remaining<(int)sizeof(buffer)?remaining:(int)sizeof(buffer);
-            int got=(int)fread(buffer,1,count,file);if(!got||!send_all(c,buffer,got))break;remaining-=got;}
-    }
-    fclose(file);
+    send_staged(c,file,n,catalog,direct);
 }
 /* Fetches a small test URL through the configured proxy and reports only
    success or failure; the fetched body is discarded. */
@@ -291,26 +294,50 @@ static void youtube_search_response(Conn c,const char *query,const struct Proxy 
 }
 static void youtube_audio_response(Conn c,const char *watch_url,const struct Proxy *proxy,int backup){
     char *stream=malloc(URL_CAP+1);if(!stream){message(c,507,"Temp File Error","Not enough memory to resolve the YouTube audio.");return;}
-    size_t length=0;int result=ytdlp_resolve(watch_url,proxy,stream,URL_CAP+1,&length),direct=0,retried=0;
-    /* Backup route: retry resolution directly when the proxy fails. */
-    if(result==2 && backup && proxy && proxy->url){
-        retried=1;length=0;result=ytdlp_resolve(watch_url,NULL,stream,URL_CAP+1,&length);direct=!result;
+    const int proxied=proxy&&proxy->url;
+    /* Backup route: with the option on, a failed proxy request runs again
+       without the proxy. A stream that the proxy resolved is resolved again
+       on that second try, since YouTube ties a stream URL to the address
+       that asked for it. */
+    const int routes=1+(backup&&proxied?1:0);
+    int direct=0,result=2,reason=0,http=0,n=0;
+    FILE *file=NULL;
+    for(int attempt=0;attempt<routes;attempt++){
+        const struct Proxy *p=attempt?NULL:proxy;
+        size_t length=0;stream[0]=0;
+        result=ytdlp_resolve(watch_url,p,stream,URL_CAP+1,&length);
+        if(result){
+            if(result==2&&attempt+1<routes)continue;
+            break;
+        }
+        if(!valid_url(stream,0)){result=5;break;}
+        reason=fetch_file(c,stream,AUDIO_LIMIT,0,p,&file,&n,&http);
+        if(!reason){
+            direct=attempt>0;
+            send_staged(c,file,n,0,direct);
+            free(stream);return;
+        }
+        if(reason==1&&http!=404&&http!=410&&attempt+1<routes)continue;
+        break;
     }
-    if(result){
-        free(stream);
-        if(result==1)message(c,503,"yt-dlp Required","yt-dlp was not found on PATH. Install yt-dlp to search or download YouTube matches.");
-        else if(result==3)message(c,502,"Stream URL Too Large","The resolved audio URL exceeded its size limit.");
-        else if(result==4)message(c,507,"Temp File Error","A temporary file could not be created or read.");
-        else if(proxy&&proxy->url&&retried)message(c,502,"YouTube Resolution Failed","YouTube stream resolution failed through the configured proxy and the direct backup route.");
-        else if(proxy&&proxy->url)message(c,502,"Proxy Resolution Failed","YouTube stream resolution failed through the configured proxy. Trackport did not connect directly.");
-        else message(c,502,"YouTube Resolution Failed","yt-dlp could not resolve this YouTube match. Choose another result or retry.");
-        return;
-    }
-    if(!valid_url(stream,0)){
-        free(stream);message(c,502,"Invalid Stream URL","yt-dlp did not return a valid HTTPS audio stream.");return;
-    }
-    file_response(c,stream,0,direct?NULL:proxy,backup&&!direct,direct);
     free(stream);
+    if(result==1)message(c,503,"yt-dlp Required","yt-dlp was not found on PATH. Install yt-dlp to search or download YouTube matches.");
+    else if(result==3)message(c,502,"Stream URL Too Large","The resolved audio URL exceeded its size limit.");
+    else if(result==4)message(c,507,"Temp File Error","A temporary file could not be created or read.");
+    else if(result==5)message(c,502,"Invalid Stream URL","yt-dlp did not return a valid HTTPS audio stream.");
+    else if(reason){
+        if(reason==3)return;
+        if(reason==2)message(c,413,"Too Large","This file exceeds the 256 MiB import limit.");
+        else if(reason==4)message(c,503,"Transfer Unavailable","The system HTTPS downloader could not start. On Windows, check that System32 contains curl.exe. Local files still work.");
+        else if(reason==5)message(c,507,"Temp File Error","A temporary file could not be created or read. Check free disk space and retry.");
+        else if(http==401||http==403)message(c,502,"Access Denied","YouTube denied the audio download.");
+        else if(http==404||http==410)message(c,502,"Source Missing","The download link is missing or expired.");
+        else if(http==206)message(c,502,"Partial Source","The source only returned a partial recording.");
+        else message(c,502,"Incomplete Transfer","The source did not return a complete download. Check the connection and retry.");
+    }
+    else if(proxied&&backup)message(c,502,"YouTube Resolution Failed","YouTube stream resolution failed through the configured proxy and the direct backup route.");
+    else if(proxied)message(c,502,"Proxy Resolution Failed","YouTube stream resolution failed through the configured proxy. Trackport did not connect directly.");
+    else message(c,502,"YouTube Resolution Failed","yt-dlp could not resolve this YouTube match. Choose another result or retry.");
 }
 
 static void serve(Conn c){

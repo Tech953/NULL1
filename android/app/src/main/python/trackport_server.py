@@ -505,7 +505,40 @@ def _read_small_response(
         path.unlink(missing_ok=True)
 
 
-def _yt_dlp_options(proxy: dict[str, str] | None) -> dict:
+# YouTube can refuse one player client with a sign-in or bot check while
+# another client still works. Resolution tries these clients in order and
+# stops at once on a proxy or network failure, where another client cannot
+# help.
+YOUTUBE_CLIENTS = ("android", "ios", "tv", "web_safari")
+YOUTUBE_NETWORK_ERRORS = (
+    "timed out",
+    "timeout",
+    "connection refused",
+    "connection reset",
+    "unable to connect",
+    "unable to download webpage",
+    "tunnel connection failed",
+    "proxyerror",
+    "proxy error",
+    "temporary failure in name resolution",
+    "name or service not known",
+    "getaddrinfo",
+    "network",
+    "remote end closed",
+    "eof occurred",
+    "ssl",
+    "no route to host",
+)
+
+
+def _network_failure(detail: str) -> bool:
+    """True when the yt-dlp error looks like a connection or proxy problem."""
+    return any(phrase in detail for phrase in YOUTUBE_NETWORK_ERRORS)
+
+
+def _yt_dlp_options(
+    proxy: dict[str, str] | None, client: str = "android"
+) -> dict:
     options = {
         "quiet": True,
         "no_warnings": True,
@@ -514,7 +547,7 @@ def _yt_dlp_options(proxy: dict[str, str] | None) -> dict:
         "socket_timeout": 15,
         "retries": 1,
         "extractor_retries": 1,
-        "extractor_args": {"youtube": {"player_client": ["android"]}},
+        "extractor_args": {"youtube": {"player_client": [client]}},
     }
     if proxy:
         options["proxy"] = proxy["request_url"]
@@ -844,31 +877,26 @@ def resolve_youtube(
         _require_domain_allowed(proxy["url"], filters)
     try:
         from yt_dlp import YoutubeDL
-
-        with YoutubeDL(_yt_dlp_options(proxy)) as ytdlp:
-            info = ytdlp.extract_info(value, download=False)
-        stream_url = info.get("url") if info else None
-        if not isinstance(stream_url, str) or not _clean_https_url(stream_url):
-            raise RequestProblem(
-                502, "Invalid Stream URL", "yt-dlp did not return a valid HTTPS audio stream."
-            )
-        _require_domain_allowed(stream_url, filters)
-        stream_headers = info.get("http_headers") or {}
-        return stream_url, {
-            str(key): str(val)
-            for key, val in stream_headers.items()
-            if isinstance(key, str) and isinstance(val, str)
-        }
-    except RequestProblem:
-        raise
     except ImportError as error:
         raise RequestProblem(
             503,
             "yt-dlp Required",
             "yt-dlp is not available in this app. Rebuild or reinstall Trackport.",
         ) from error
-    except Exception as error:
-        detail = str(error).lower()
+    info = None
+    failed = True
+    detail = ""
+    for client in YOUTUBE_CLIENTS:
+        try:
+            with YoutubeDL(_yt_dlp_options(proxy, client)) as ytdlp:
+                info = ytdlp.extract_info(value, download=False)
+            failed = False
+            break
+        except Exception as error:
+            detail = str(error).lower()
+            if _network_failure(detail):
+                break
+    if failed:
         bot_check = any(
             phrase in detail
             for phrase in ("not a bot", "sign in", "please sign in", "login required")
@@ -904,6 +932,18 @@ def resolve_youtube(
         else:
             message = "yt-dlp could not resolve this YouTube match. Choose another result or retry."
         raise RequestProblem(502, "YouTube Resolution Failed", message)
+    stream_url = info.get("url") if info else None
+    if not isinstance(stream_url, str) or not _clean_https_url(stream_url):
+        raise RequestProblem(
+            502, "Invalid Stream URL", "yt-dlp did not return a valid HTTPS audio stream."
+        )
+    _require_domain_allowed(stream_url, filters)
+    stream_headers = info.get("http_headers") or {}
+    return stream_url, {
+        str(key): str(val)
+        for key, val in stream_headers.items()
+        if isinstance(key, str) and isinstance(val, str)
+    }
 
 
 def _make_handler(web_root: Path, cache_dir: Path):

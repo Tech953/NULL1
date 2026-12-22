@@ -11,6 +11,7 @@ MARKERS = (
     b"/api/youtube-search",
     b"X-Trackport-Backup-Route",
     b"X-Trackport-Route",
+    b"youtube:player_client",
 )
 
 
