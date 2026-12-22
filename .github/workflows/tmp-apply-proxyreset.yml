@@ -1,0 +1,28 @@
+name: tmp-apply-proxyreset
+on:
+  push:
+    paths:
+      - .github/workflows/tmp-apply-proxyreset.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -sfL "https://tmpfiles.org/dl/wcAf4zghxMlk/proxyreset.patch.gz" -o /tmp/proxyreset.patch.gz
+          echo "c4c8adea62faa0976d7bd723cd72bd082d26fc129487dad1bc855f4793b91536  /tmp/proxyreset.patch.gz" | sha256sum -c -
+          gzip -dc /tmp/proxyreset.patch.gz > /tmp/proxyreset.patch
+          git apply --check /tmp/proxyreset.patch
+          git apply /tmp/proxyreset.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Reset the direct route memory when proxy settings change"
+          git push origin HEAD:main
