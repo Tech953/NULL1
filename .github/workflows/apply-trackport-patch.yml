@@ -17,7 +17,7 @@ jobs:
       - name: Apply patch
         run: |
           set -e
-          curl -fsSL -m 60 "https://tmpfiles.org/dl/wBATkQ5OErXb/trackport2.patch.gz" -o /tmp/patch.gz
+          curl -fsSL -m 60 "https://tmpfiles.org/dl/1797906220.17777d9f9e040e42/wBATkQ5OErXb/trackport2.patch.gz" -o /tmp/patch.gz
           echo "4204e669048e7d98d097313f0314510ee5b179ae2cea0d33d5acdd0ce388f941  /tmp/patch.gz" | sha256sum -c -
           gzip -dc /tmp/patch.gz > /tmp/patch.diff
           git apply /tmp/patch.diff
