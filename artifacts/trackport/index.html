@@ -174,6 +174,8 @@
             id="proxy-user" type="text" autocomplete="off">
           <label for="proxy-pass">Password <span class="optional">(optional)</span></label><input
             id="proxy-pass" type="password" autocomplete="off">
+          <label class="proxy-toggle"><input id="proxy-backup" type="checkbox"> Backup route: connect
+            directly if the proxy or YouTube refuses a request</label>
           <div class="proxy-actions">
             <button id="proxy-test" class="secondary" type="button">Test proxy</button>
             <button id="orbot-open" class="secondary" type="button" hidden>Install Orbot</button>
@@ -181,11 +183,15 @@
             <button id="tor-check" class="secondary" type="button" hidden>Check Tor</button>
           </div>
           <p id="tor-hint" class="hint" hidden>Tor hides your network address for free. Tap Install Orbot to get the free
-            Orbot app from the store, start it, then tap Use Tor. Trackport stops with an error if Orbot is not running; it never falls back to a direct connection.
-            Downloads are slower, and YouTube may refuse some Tor connections. If stream resolution fails, request a new Tor circuit in Orbot and retry; Trackport will not switch to a direct connection.</p>
+            Orbot app from the store, start it, then tap Use Tor. Trackport stops with an error if Orbot is not running.
+            Downloads are slower, and YouTube may refuse some Tor connections. If stream resolution fails, request a new Tor circuit in Orbot and retry.</p>
           <p id="proxy-msg" role="status" class="feedback" hidden></p>
           <p class="hint">When enabled, catalog lookups, YouTube searches and audio downloads go through this proxy.
             When off, Trackport connects directly.</p>
+          <p class="hint">The backup route is off by default. When it is on and the proxy fails or YouTube refuses a request,
+            Trackport retries that request once without the proxy, and the result shows “Backup route: direct connection”.
+            The proxy test and Tor check never use the backup route. When it is off, Trackport stops with an error
+            and does not reveal your network address.</p>
           <section id="local-filter" class="local-filter" aria-labelledby="local-filter-title" hidden>
             <h4 id="local-filter-title">On-device request filters</h4>
             <p class="hint">These controls apply to Trackport only. They block requests on this device and do not hide your network address.</p>
@@ -250,7 +256,10 @@
     <p>Output settings has a Proxy section. Enter a proxy URL (http://, https:// or socks5://), an
       optional username and password, then enable it. When enabled, catalog lookups and downloads go
       through the proxy; Test proxy checks the connection and reports how long the test took. When off,
-      Trackport connects directly. Proxy details are stored only in this browser.</p>
+      Trackport connects directly. Proxy details are stored only in this browser. The Backup route option
+      is off by default: when you turn it on, Trackport retries a failed proxy request once without the
+      proxy and marks the result “Backup route: direct connection”. When it is off, Trackport shows an
+      error instead of connecting directly.</p>
     <p>On Android, the Proxy section also has on-device request filters. They block Trackport's own
       requests by category or domain on this device; they do not change your network address.</p>
     <p>Closing this tab discards the queue. Save your exports first, then choose End session or close the

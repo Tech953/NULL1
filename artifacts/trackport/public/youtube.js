@@ -37,6 +37,8 @@ const YouTube = (() => {
       });
       if (results.length === 5) break;
     }
+    /* True when the search used the direct backup route. */
+    results.direct = response.headers.get("X-Trackport-Route") === "direct";
     return results;
   }
 

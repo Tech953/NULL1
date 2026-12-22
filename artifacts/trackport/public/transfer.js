@@ -55,6 +55,8 @@ const Transfer = (() => {
       return j.file.arrayBuffer();
     }
     const r = await webFetch("/api/audio", j.url, signal);
+    /* True when the proxy failed and the backup route fetched directly. */
+    j.sourceRoute = r.headers.get("X-Trackport-Route") === "direct" ? "direct" : "";
     let b;
     try {
       b = await r.arrayBuffer();

@@ -18,6 +18,7 @@ const Proxy = (() => {
     url: "proxyUrl",
     username: "proxyUsername",
     password: "proxyPassword",
+    backup: "proxyBackup",
     categories: "localProxyCategories",
     blockedDomains: "localProxyBlockedDomains"
   };
@@ -33,6 +34,7 @@ const Proxy = (() => {
       url: "",
       username: "",
       password: "",
+      backup: false,
       categories: FILTER_CATEGORIES.slice(),
       blockedDomains: ""
     };
@@ -41,6 +43,7 @@ const Proxy = (() => {
       out.url = localStorage.getItem(KEYS.url) || "";
       out.username = localStorage.getItem(KEYS.username) || "";
       out.password = localStorage.getItem(KEYS.password) || "";
+      out.backup = localStorage.getItem(KEYS.backup) === "1";
       const categories = localStorage.getItem(KEYS.categories);
       if (categories !== null) out.categories = categories ? categories.split(",") : [];
       out.blockedDomains = localStorage.getItem(KEYS.blockedDomains) || "";
@@ -73,6 +76,7 @@ const Proxy = (() => {
       localStorage.setItem(KEYS.url, current.url);
       localStorage.setItem(KEYS.username, current.username);
       localStorage.setItem(KEYS.password, current.password);
+      localStorage.setItem(KEYS.backup, current.backup ? "1" : "0");
       localStorage.setItem(KEYS.categories, current.categories.join(","));
       localStorage.setItem(KEYS.blockedDomains, current.blockedDomains);
     } catch {
@@ -161,6 +165,10 @@ const Proxy = (() => {
     if (validUrl(current.url)) h["X-Proxy-Url"] = current.url;
     if (current.username) h["X-Proxy-User"] = current.username;
     if (current.password) h["X-Proxy-Pass"] = current.password;
+    /* Backup route: when on, the local server may retry a failed request
+       once without the proxy. Off by default so a proxy or Tor setting
+       never leaks a direct connection. */
+    if (current.backup) h["X-Trackport-Backup-Route"] = "direct";
     return h;
   }
 
