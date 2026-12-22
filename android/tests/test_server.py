@@ -143,6 +143,25 @@ class TrackportServerTests(unittest.TestCase):
         with self.assertRaises(server.RequestProblem):
             server.parse_local_filters(incomplete)
 
+        empty_categories = email.message.Message()
+        empty_categories.add_header("X-Trackport-Local-Filters", "1")
+        empty_categories.add_header("X-Trackport-Allow-Categories", "catalog,unknown")
+        with self.assertRaises(server.RequestProblem):
+            server.parse_local_filters(empty_categories)
+
+    def test_local_filter_domain_header_may_be_omitted(self):
+        headers = email.message.Message()
+        headers.add_header("X-Trackport-Local-Filters", "1")
+        headers.add_header("X-Trackport-Allow-Categories", "catalog,audio")
+        self.assertEqual(
+            server.parse_local_filters(headers),
+            {"categories": {"catalog", "audio"}, "blocked_domains": set()},
+        )
+        without_marker = email.message.Message()
+        without_marker.add_header("X-Trackport-Block-Domains", "example.com")
+        with self.assertRaises(server.RequestProblem):
+            server.parse_local_filters(without_marker)
+
     def test_domain_filter_blocks_exact_host_and_subdomains_only(self):
         filters = {
             "categories": {"catalog", "youtube", "audio"},
@@ -352,6 +371,46 @@ class TrackportServerTests(unittest.TestCase):
         self.assertIn("Orbot/Tor", error.exception.message)
         self.assertIn("new Tor circuit", error.exception.message)
         self.assertIn("did not connect directly", error.exception.message)
+
+    def test_youtube_bot_check_error_is_explained(self):
+        class BotCheckYtDlp:
+            def __init__(self, _options):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                raise RuntimeError(
+                    "ERROR: [youtube] abcdefghijk: Sign in to confirm you are not a bot."
+                )
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = BotCheckYtDlp
+        proxies = (
+            None,
+            {
+                "url": "socks5h://127.0.0.1:9050",
+                "request_url": "socks5h://127.0.0.1:9050",
+            },
+            {
+                "url": "http://proxy.example:8080",
+                "request_url": "http://proxy.example:8080",
+            },
+        )
+        with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+            for proxy in proxies:
+                with self.subTest(proxy=proxy):
+                    with self.assertRaises(server.RequestProblem) as error:
+                        server.resolve_youtube(
+                            "https://www.youtube.com/watch?v=abcdefghijk", proxy
+                        )
+                    self.assertIn("sign-in or bot check", error.exception.message)
+                    if proxy:
+                        self.assertIn("direct", error.exception.message)
 
     def test_non_orbot_proxy_keeps_generic_resolution_error(self):
         class FailingYtDlp:

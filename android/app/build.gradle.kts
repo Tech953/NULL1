@@ -45,7 +45,7 @@ chaquopy {
         pip {
             install("requests==2.34.2")
             install("PySocks==1.7.1")
-            install("yt-dlp==2026.11.23")
+            install("yt-dlp==2026.12.12")
         }
     }
 }

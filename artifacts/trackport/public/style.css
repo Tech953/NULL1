@@ -452,6 +452,57 @@ main {
   font-size: .8rem
 }
 
+.local-filter {
+  display: none;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #4a5e50
+}
+
+body.android-app .local-filter {
+  display: block
+}
+
+.local-filter h4 {
+  margin: 0 0 8px;
+  font-size: .9rem
+}
+
+.local-filter .filter-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 9px 0;
+  color: #f9fcf3;
+  font-size: .82rem;
+  font-weight: 550
+}
+
+.local-filter .filter-toggle input {
+  flex: 0 0 auto;
+  accent-color: #c7e89e
+}
+
+.local-filter label[for=blocked-domains] {
+  margin-top: 14px
+}
+
+.local-filter textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: 9px 11px;
+  border: 1px solid #728778;
+  border-radius: 5px;
+  background: #354e41;
+  color: #f9fcf1;
+  font: inherit
+}
+
+.local-filter textarea::placeholder {
+  color: #cfdecb
+}
+
 .pane form {
   padding: 3px 0
 }
@@ -559,6 +610,47 @@ a {
 
 .alt-result .secondary {
   flex: 0 0 auto
+}
+
+.playlist-preview {
+  margin-top: 14px
+}
+
+.playlist-preview .alt-head {
+  margin-bottom: 10px
+}
+
+.playlist-preview .alt-head h3 {
+  min-width: 0;
+  overflow-wrap: anywhere
+}
+
+.playlist-select-label {
+  display: block;
+  margin: 12px 0;
+  font-size: .82rem;
+  font-weight: 650
+}
+
+.playlist-select-label select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border: 1px solid #bbc5b7;
+  border-radius: 5px;
+  background: #fffefa;
+  color: var(--ink)
+}
+
+.playlist-preview .alt-results {
+  max-height: 360px;
+  overflow-y: auto
+}
+
+.playlist-preview .alt-result > div {
+  min-width: 0;
+  overflow-wrap: anywhere
 }
 
 .text-btn {
@@ -821,3 +913,111 @@ dialog p+p {
 
 .source-link { font-size: .8rem; }
 .purchase-link { margin-left: .85rem; }
+
+.proxy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px
+}
+
+.proxy-actions button[hidden] {
+  display: none
+}
+
+.playlist-link-form {
+  margin-bottom: 16px
+}
+
+.playlist-link-form[hidden] {
+  display: none
+}
+
+.playlist-tools {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px
+}
+
+.playlist-tools .filter-toggle {
+  margin: 0
+}
+
+.playlist-auto-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  margin-bottom: 12px;
+  border: 1px solid #cdd7c5;
+  border-radius: 5px;
+  background: #f4f7f1
+}
+
+.playlist-auto-status[hidden] {
+  display: none
+}
+
+.playlist-auto-status p {
+  margin: 0
+}
+
+.track-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  cursor: pointer
+}
+
+.track-pick input {
+  margin-top: 4px;
+  flex: 0 0 auto
+}
+
+.playlist-review {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #cdd7c5
+}
+
+.review-list {
+  display: grid;
+  gap: 10px;
+  max-height: 480px;
+  overflow-y: auto;
+  padding: 0;
+  margin: 0 0 12px;
+  list-style: none
+}
+
+.review-track {
+  padding: 9px 10px;
+  border: 1px solid #cdd7c5;
+  border-radius: 5px;
+  background: #fff;
+  overflow-wrap: anywhere
+}
+
+.review-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: .85rem;
+  cursor: pointer
+}
+
+.review-option input {
+  margin-top: 3px;
+  flex: 0 0 auto
+}
+
+#playlist-review-add {
+  position: sticky;
+  bottom: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+}

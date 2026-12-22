@@ -186,13 +186,16 @@ def parse_proxy(headers) -> dict[str, str] | None:
 def parse_local_filters(headers) -> dict[str, set[str]]:
     marker = _single_header(headers, "X-Trackport-Local-Filters")
     category_header = _single_header(headers, "X-Trackport-Allow-Categories")
-    domain_header = _single_header(headers, "X-Trackport-Block-Domains")
-    if marker is None and category_header is None and domain_header is None:
+    domain_value = _single_header(headers, "X-Trackport-Block-Domains")
+    if marker is None and category_header is None and domain_value is None:
         return {"categories": set(LOCAL_FILTER_CATEGORIES), "blocked_domains": set()}
-    if marker != "1" or category_header is None or domain_header is None:
+    if marker != "1" or category_header is None:
         raise RequestProblem(
             400, "Bad Request", "Invalid on-device filter settings."
         )
+    # A missing blocked-domain header means no domain rules. WebView versions
+    # can omit empty-valued headers, and no rules is the safe default there.
+    domain_header = "" if domain_value is None else domain_value
 
     categories = [] if category_header == "" else category_header.split(",")
     if (
@@ -823,17 +826,41 @@ def resolve_youtube(
             "yt-dlp Required",
             "yt-dlp is not available in this app. Rebuild or reinstall Trackport.",
         ) from error
-    except Exception:
+    except Exception as error:
+        detail = str(error).lower()
+        bot_check = any(
+            phrase in detail
+            for phrase in ("not a bot", "sign in", "please sign in", "login required")
+        )
         if _uses_orbot_default_proxy(proxy):
-            message = (
-                "YouTube could not resolve this audio stream through Orbot/Tor. "
-                "YouTube may refuse the current Tor exit. Try requesting a new Tor circuit "
-                "in Orbot, then retry. Trackport did not connect directly."
-            )
+            if bot_check:
+                message = (
+                    "YouTube refused this request through Orbot/Tor with a sign-in or bot "
+                    "check. Request a new Tor circuit in Orbot, or turn the proxy off and "
+                    "retry. Trackport did not connect directly."
+                )
+            else:
+                message = (
+                    "YouTube could not resolve this audio stream through Orbot/Tor. "
+                    "YouTube may refuse the current Tor exit. Try requesting a new Tor circuit "
+                    "in Orbot, then retry. Trackport did not connect directly."
+                )
         elif proxy:
+            if bot_check:
+                message = (
+                    "YouTube refused this request through the configured proxy with a "
+                    "sign-in or bot check. Check the proxy or turn it off, then retry. "
+                    "No direct fallback was attempted."
+                )
+            else:
+                message = (
+                    "YouTube stream resolution failed through the configured proxy. "
+                    "No direct fallback was attempted."
+                )
+        elif bot_check:
             message = (
-                "YouTube stream resolution failed through the configured proxy. "
-                "No direct fallback was attempted."
+                "YouTube refused this request with a sign-in or bot check. "
+                "Retry later or choose another result."
             )
         else:
             message = "yt-dlp could not resolve this YouTube match. Choose another result or retry."

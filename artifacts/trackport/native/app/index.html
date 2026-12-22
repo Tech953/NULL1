@@ -186,7 +186,7 @@
           <p id="proxy-msg" role="status" class="feedback" hidden></p>
           <p class="hint">When enabled, catalog lookups, YouTube searches and audio downloads go through this proxy.
             When off, Trackport connects directly.</p>
-          <section class="local-filter" aria-labelledby="local-filter-title">
+          <section id="local-filter" class="local-filter" aria-labelledby="local-filter-title" hidden>
             <h4 id="local-filter-title">On-device request filters</h4>
             <p class="hint">These controls apply to Trackport only. They block requests on this device and do not hide your network address.</p>
             <label class="filter-toggle"><input id="filter-catalog" type="checkbox" checked>
@@ -251,6 +251,8 @@
       optional username and password, then enable it. When enabled, catalog lookups and downloads go
       through the proxy; Test proxy checks the connection and reports how long the test took. When off,
       Trackport connects directly. Proxy details are stored only in this browser.</p>
+    <p>On Android, the Proxy section also has on-device request filters. They block Trackport's own
+      requests by category or domain on this device; they do not change your network address.</p>
     <p>Closing this tab discards the queue. Save your exports first, then choose End session or close the
       Trackport console.</p>
   </dialog>

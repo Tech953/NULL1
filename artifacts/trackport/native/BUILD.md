@@ -7,10 +7,10 @@ Trackport embeds its interface and audio workers as compressed static resources 
 Use Python 3.8 or later and a 64-bit MinGW-w64 GCC toolchain. From the source directory, run the following command.
 
 ```sh
-python build.py --windows --cc x86_64-w64-mingw32-gcc
+python build.py --windows --cc x86_64-w64-mingw32-gcc --package
 ```
 
-A native MinGW-w64 shell may expose the same compiler as `gcc`. The output is `build/Trackport.exe`. Windows users running the finished binary only need their browser and the built-in HTTPS client. The launcher opens the default browser or prints its loopback address when run with `--no-browser`.
+A native MinGW-w64 shell may expose the same compiler as `gcc`. The output is `build/Trackport.exe`; `--package` also writes `build/Trackport-Windows-x64.zip` with `README.txt`, `START-HERE.txt`, and the `source/` tree. Check the package with `python3 verify_package.py build/Trackport-Windows-x64.zip`. Windows users running the finished binary only need their browser and the built-in HTTPS client. The launcher opens the default browser or prints its loopback address when run with `--no-browser`.
 
 The packaged Windows executable was cross-compiled with TinyCC's x86_64 Windows target at revision `5cef7f3f85b0fbbd4663fd3518ba097d7fe3d738`. Build the compiler and its runtime with `sh configure` and `make cross-x86_64-win32` in the TinyCC source directory. The following command uses that build from a Linux host. Substitute the actual absolute path to TinyCC.
 
@@ -40,6 +40,7 @@ It builds the Linux server in a temporary directory and checks that the executab
 
 | Path | Purpose |
 | --- | --- |
+| `verify_package.py` | Release ZIP check for required files and feature markers |
 | `src/server.c` | Loopback HTTP server, embedded assets and actions |
 | `src/platform.c` | OS-specific launch, HTTPS transfer and temporary-file handling |
 | `app/catalog.js` | Shared song links, Apple ID lookups and Spotify oEmbed |

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shlex
 import subprocess
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 MIME = {
@@ -38,13 +39,41 @@ def write_assets(out):
     (out / "assets.inc").write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
+def write_package(out, exe):
+    """Write the release ZIP: the executable, the readme files and the source tree."""
+    archive = out / "Trackport-Windows-x64.zip"
+    skip_names = {"README.md", "START-HERE.txt"}
+    skip_dirs = {"build", "__pycache__"}
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        bundle.write(exe, "Trackport.exe")
+        bundle.write(ROOT / "README.md", "README.txt")
+        bundle.write(ROOT / "START-HERE.txt", "START-HERE.txt")
+        for path in sorted(ROOT.rglob("*")):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(ROOT)
+            if relative.name in skip_names or path.suffix == ".zip":
+                continue
+            if any(part in skip_dirs for part in relative.parts):
+                continue
+            bundle.write(path, "source/" + relative.as_posix())
+    return archive
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     parser.add_argument("--windows", action="store_true")
     parser.add_argument("--extra", default="", help="Additional compiler and linker arguments")
     parser.add_argument("--out", type=Path, default=ROOT / "build")
+    parser.add_argument(
+        "--package",
+        action="store_true",
+        help="Also write Trackport-Windows-x64.zip next to Trackport.exe (--windows only)",
+    )
     args = parser.parse_args()
+    if args.package and not args.windows:
+        parser.error("--package requires --windows")
 
     out = args.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
@@ -64,6 +93,8 @@ def main():
         command.extend(["-O2", "-std=c11", "-Wall", "-Wextra", "-pthread"])
     subprocess.run(command + shlex.split(args.extra), check=True)
     print(exe)
+    if args.package:
+        print(write_package(out, exe))
 
 
 if __name__ == "__main__":

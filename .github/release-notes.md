@@ -1,0 +1,22 @@
+# Trackport release builds (Windows and Android)
+
+These builds use the current shared Trackport interface and the local loopback server. Audio stays on your device. Apple Music and Spotify remain metadata-only.
+
+## Windows x64 (test build)
+
+- `Trackport-Windows-x64.zip`: extract the ZIP and run `Trackport.exe`. YouTube alternatives need `yt-dlp.exe` on `PATH`.
+- `Trackport-Test-Installer.ps1`: optional local installer. Pass `-PackagePath` pointing at the same ZIP. It checks the package markers and installs to `%LOCALAPPDATA%\Programs\Trackport-Test`.
+- The same ZIP is stored at `artifacts/trackport/public/downloads/Trackport-Windows-x64.zip` in the repository.
+- The Windows executable is cross-compiled on GitHub Actions with TinyCC. A native Windows launch by the release job is not part of this workflow.
+
+## Android (debug test APK)
+
+- `Trackport-Android-test.apk`: debug-signed test build, not a store release. Allow install from unknown sources, then open the APK.
+- On-device request filters, the Orbot/Tor option and public playlist links are Android-only.
+- The APK installs `requests`, `PySocks` and the pinned `yt-dlp` package.
+
+## YouTube and proxy notes
+
+- When a proxy or Tor is enabled, all Trackport traffic uses it and there is no direct fallback. If the proxy or Orbot is down, requests fail with an error instead of connecting directly.
+- YouTube can refuse a request with a sign-in or bot check. This is more common with Tor exits and proxy server addresses. Trackport shows the refusal and suggests a new Tor circuit or turning the proxy off; it never switches to a direct connection by itself.
+- Invalid proxy or blocked-domain entries in the app are not saved. The last valid settings stay active.

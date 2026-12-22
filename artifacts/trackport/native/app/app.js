@@ -975,6 +975,8 @@
     audio: el("filter-audio"),
     domains: el("blocked-domains")
   };
+  /* On-device request filters are enforced only by the Android service. */
+  if (window.TrackportAndroid) el("local-filter").hidden = false;
   function showProxy() {
     const p = Proxy.current;
     proxyEls.enabled.checked = p.enabled;
@@ -993,13 +995,14 @@
       username: proxyEls.user.value,
       password: proxyEls.pass.value
     };
+    /* Never save a broken proxy setting: an enabled proxy needs a valid URL
+       and header-safe credentials, or every request would fail closed. The
+       last valid saved setting stays active while the fields show the edit. */
     if (p.enabled && !Proxy.validUrl(p.url)) {
-      Proxy.save(p);
       msg("proxy-msg", "Enter a valid proxy URL (http://, https:// or socks5://).");
       return null;
     }
     if (!Proxy.validCredentials(p.username, p.password)) {
-      Proxy.save(p);
       msg("proxy-msg",
         "Check proxy credentials for spaces, quotes, backslashes, or a colon in the username.");
       return null;
@@ -1009,14 +1012,16 @@
     return p;
   }
   function saveFilters() {
-    const categories = Proxy.filterCategories.filter(category => filterEls[category].checked),
-      blockedDomains = filterEls.domains.value;
-    Proxy.save({ categories, blockedDomains });
-    const parsed = Proxy.parseBlockedDomains(blockedDomains);
+    const blockedDomains = filterEls.domains.value,
+      parsed = Proxy.parseBlockedDomains(blockedDomains);
+    /* Do not save a rule list that would block every request. The previous
+       valid rules stay active until the entry is fixed. */
     if (!parsed.valid) {
       msg("filter-msg", parsed.error);
       return false;
     }
+    const categories = Proxy.filterCategories.filter(category => filterEls[category].checked);
+    Proxy.save({ categories, blockedDomains });
     msg("filter-msg", "Saved on this device. Filters apply to Trackport requests.");
     return true;
   }

@@ -31,7 +31,7 @@ The server binds to an available loopback port on this computer. The app contact
 
 ## Proxy
 
-Settings has a Proxy section (under Output settings): an Enable toggle (off by default), a Proxy URL field (`http://`, `https://`, `socks5://`, or `socks5h://`, with optional Username and Password), and a Test proxy button that fetches a small test URL through the proxy and reports success and latency. When the proxy is on, all network traffic — catalog lookups, YouTube search and stream resolution, audio downloads, and the proxy test — goes through it. When it is off, the app behaves exactly as before. Bad proxy settings fail closed (the request is refused instead of fetching directly). The proxy settings are saved in the browser's local storage.
+Settings has a Proxy section (under Output settings): an Enable toggle (off by default), a Proxy URL field (`http://`, `https://`, `socks5://`, or `socks5h://`, with optional Username and Password), and a Test proxy button that fetches a small test URL through the proxy and reports success and latency. When the proxy is on, all network traffic — catalog lookups, YouTube search and stream resolution, audio downloads, and the proxy test — goes through it. When it is off, the app behaves exactly as before. Bad proxy settings fail closed (the request is refused instead of fetching directly). The app does not save an enabled proxy with an invalid URL, and it resets stored settings that fail validation at launch. The proxy settings are saved in the browser's local storage. On-device request filters are an Android-only feature; the Windows build does not include them.
 
 ## Contents
 
@@ -51,7 +51,9 @@ Trackport embeds its interface and audio workers as compressed static resources 
 python build.py --windows --cc x86_64-w64-mingw32-gcc --package
 ```
 
-Outputs are `build/Trackport.exe` and `Trackport-Windows-x64.zip` in the project root. The ZIP contains the executable, `README.txt`, `START-HERE.txt`, and editable `source/` tree. YouTube alternatives require `yt-dlp.exe` on PATH.
+Outputs are `build/Trackport.exe` and `build/Trackport-Windows-x64.zip`. The ZIP contains the executable, `README.txt`, `START-HERE.txt`, and editable `source/` tree. YouTube alternatives require `yt-dlp.exe` on PATH. Run `python3 verify_package.py build/Trackport-Windows-x64.zip` to check the package files and markers.
+
+The `Trackport release builds` workflow (`.github/workflows/release.yml`) runs on `v*` tags and manual dispatch. It runs the tests, builds the Windows ZIP and the Android test APK, creates the GitHub release, and refreshes `artifacts/trackport/public/downloads/Trackport-Windows-x64.zip` plus the web copies under `artifacts/trackport/public/` and `artifacts/trackport/index.html` on `main`.
 
 **Linux** — a C11 compiler, Python 3.8+, curl, and a browser:
 

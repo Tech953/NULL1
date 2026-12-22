@@ -48,6 +48,19 @@ const Proxy = (() => {
       /* Storage unavailable (private mode, blocked cookies): settings live
          only for this session and stay at their defaults. */
     }
+    /* Self-heal stored values that would otherwise make every request fail:
+       an enabled proxy needs a valid URL, categories must be known, blocked
+       domains must be valid rules, and credentials must be header-safe. */
+    if (out.enabled && !validUrl(out.url)) out.enabled = false;
+    if (!validCredentials(out.username, out.password)) {
+      out.username = "";
+      out.password = "";
+    }
+    if (out.categories.some(category => !FILTER_CATEGORIES.includes(category)) ||
+        new Set(out.categories).size !== out.categories.length) {
+      out.categories = FILTER_CATEGORIES.slice();
+    }
+    if (!parseBlockedDomains(out.blockedDomains).valid) out.blockedDomains = "";
     return out;
   }
 
@@ -122,11 +135,11 @@ const Proxy = (() => {
     return current.categories;
   }
 
-  /* Headers for the local server. Empty credentials are omitted. The server
-     rejects the request when the proxy is enabled but the URL is invalid,
-     so an enabled-but-broken setting fails closed instead of fetching
-     directly. On-device filters are Android-only; the shared Windows build
-     keeps its existing C-server behavior. */
+  /* Headers for the local server. Empty credentials and empty blocked-domain
+     lists are omitted. The server rejects the request when the proxy is
+     enabled but the URL is invalid, so an enabled-but-broken setting fails
+     closed instead of fetching directly. On-device filters are Android-only;
+     the shared Windows build keeps its existing C-server behavior. */
   function headers() {
     let local = {};
     if (LOCAL_FILTERS_AVAILABLE) {
@@ -135,9 +148,11 @@ const Proxy = (() => {
       if (!blocked.valid) throw Error(blocked.error);
       local = {
         "X-Trackport-Local-Filters": "1",
-        "X-Trackport-Allow-Categories": categories.join(","),
-        "X-Trackport-Block-Domains": blocked.domains.join(",")
+        "X-Trackport-Allow-Categories": categories.join(",")
       };
+      if (blocked.domains.length) {
+        local["X-Trackport-Block-Domains"] = blocked.domains.join(",");
+      }
     }
     if (!current.enabled) return local;
     /* Always signal enabled state. If the saved URL is invalid, omitting
