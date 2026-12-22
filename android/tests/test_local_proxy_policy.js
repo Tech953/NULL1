@@ -10,6 +10,7 @@ function createProxy(android, initial = {}) {
   const values = {...initial},
     sandbox = {
       window: android ? {TrackportAndroid: {}} : {},
+      URL,
       localStorage: {
         getItem(key) {
           return Object.hasOwn(values, key) ? values[key] : null;
@@ -63,4 +64,27 @@ assert.deepEqual(Object.assign({}, healed.proxy.headers()), {
   "X-Trackport-Local-Filters": "1",
   "X-Trackport-Allow-Categories": "catalog,youtube,audio"
 });
+/* Backup route: off by default, opt-in header when enabled with a proxy. */
+const plain = createProxy(true).proxy;
+assert.equal(plain.current.backup, false);
+assert.equal(Object.hasOwn(plain.headers(), "X-Trackport-Backup-Route"), false);
+const proxyOff = createProxy(true, {
+  proxyEnabled: "1",
+  proxyUrl: "socks5h://127.0.0.1:9050"
+}).proxy;
+assert.equal(proxyOff.headers()["X-Proxy-Enabled"], "1");
+assert.equal(Object.hasOwn(proxyOff.headers(), "X-Trackport-Backup-Route"), false);
+const withBackup = createProxy(true, {
+  proxyEnabled: "1",
+  proxyUrl: "socks5h://127.0.0.1:9050",
+  proxyBackup: "1"
+});
+assert.equal(withBackup.proxy.current.backup, true);
+assert.equal(withBackup.proxy.headers()["X-Trackport-Backup-Route"], "direct");
+assert.equal(withBackup.proxy.headers()["X-Proxy-Url"], "socks5h://127.0.0.1:9050");
+withBackup.proxy.save({ backup: false });
+assert.equal(withBackup.values.proxyBackup, "0");
+assert.equal(Object.hasOwn(withBackup.proxy.headers(), "X-Trackport-Backup-Route"), false);
+const desktopBackup = createProxy(false, { proxyBackup: "1" }).proxy;
+assert.equal(Object.hasOwn(desktopBackup.headers(), "X-Trackport-Backup-Route"), false);
 console.log("Android local proxy policy tests passed.");

@@ -9,6 +9,8 @@ MARKERS = (
     b"X-Proxy-Enabled",
     b"/api/proxy-test",
     b"/api/youtube-search",
+    b"X-Trackport-Backup-Route",
+    b"X-Trackport-Route",
 )
 
 

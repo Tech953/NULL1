@@ -326,9 +326,10 @@
     groups.forEach((group, index) => {
       list.append(group.item);
     });
-    let done = 0, failed = 0, next = 0;
+    let done = 0, failed = 0, next = 0, usedDirect = false;
     const status = () => msg("playlist-review-msg", "Searched " + done + " of " + tracks.length +
       (failed ? " · " + failed + " failed" : "") +
+      (usedDirect ? " · backup route used (direct connection)" : "") +
       (done < tracks.length ? " · searching through Trackport’s server…" :
         ". Nothing is selected automatically; pick the matches you want."));
     status();
@@ -337,7 +338,9 @@
         const index = next++, track = tracks[index].track, group = groups[index];
         group.status.textContent = "Searching…";
         try {
-          fillReviewGroup(group, track, await YouTube.search(track, task.signal));
+          const found = await YouTube.search(track, task.signal);
+          if (found.direct) usedDirect = true;
+          fillReviewGroup(group, track, found);
         } catch (err) {
           if (task.signal.aborted) return;
           failed++;
@@ -391,7 +394,7 @@
       task = new AbortController();
     autoTask = task;
     updatePlaylistTools();
-    let done = 0, failed = 0, missing = 0, next = 0;
+    let done = 0, failed = 0, missing = 0, next = 0, usedDirect = false;
     const matches = [];
     const progress = () => autoStatus(
       "Searching " + done + " of " + searches.length + " tracks; " +
@@ -405,6 +408,7 @@
         const index = searches[next++], track = playlist.tracks[index];
         try {
           const results = await YouTube.search(track, task.signal);
+          if (results.direct) usedDirect = true;
           if (results.length) matches.push({ index, track, match: results[0] });
           else missing++;
         } catch (error) {
@@ -448,6 +452,7 @@
     if (missing) outcome.push(missing + (missing === 1 ? " track had" : " tracks had") +
       " no results.");
     if (failed) outcome.push(failed + (failed === 1 ? " search failed." : " searches failed."));
+    if (usedDirect) outcome.push("Some searches used the backup route (direct connection).");
     if (missing || failed) outcome.push("Those tracks remain selected.");
     if (remaining) outcome.push(remaining + " more remain selected for the next round.");
     autoStatus(
@@ -523,12 +528,16 @@
     submit.textContent = "Loading…";
     try {
       const r = await Transfer.webFetch("/api/playlist-link", value, task.signal);
+      const directRoute = r.headers.get("X-Trackport-Route") === "direct";
       const parsed = await r.json();
       if (!parsed || !Array.isArray(parsed.playlists) || !parsed.playlists.length) {
         throw Error("No tracks were found. Check that the playlist is public.");
       }
       if (playlistLinkTask === task) {
-        showImportedPlaylist(parsed, parsed.playlists[0].name || parsed.provider, parsed.note || "");
+        const note = [parsed.note || "",
+          directRoute ? "Loaded through the backup route (direct connection)." : ""]
+          .filter(Boolean).join(" ");
+        showImportedPlaylist(parsed, parsed.playlists[0].name || parsed.provider, note);
       }
     } catch (err) {
       if (!task.signal.aborted) {
@@ -586,7 +595,8 @@
       msg("youtube-msg", "No matches found. Try another catalog link or search again.");
       return;
     }
-    msg("youtube-msg", "Choose a match to add it to the queue. Nothing is selected automatically.");
+    msg("youtube-msg", (matches.direct ? "Backup route used: direct connection. " : "") +
+      "Choose a match to add it to the queue. Nothing is selected automatically.");
     for (const match of matches) {
       const row = element("li", "alt-result"),
         details = element("div"),
@@ -812,6 +822,7 @@
     } catch {}
   }
   async function render(j, bitrate, signal) {
+    j.sourceRoute = "";
     step(j, j.file ? "Reading file…" : "Downloading full audio…");
     let buffer = await Transfer.loadSource(j, signal);
     checkSignal(signal);
@@ -854,6 +865,7 @@
     j.objectURL = URL.createObjectURL(blob);
     j.label = j.outName;
     j.state = "ready";
+    if (j.sourceRoute === "direct") note += " · Backup route: direct connection";
     j.note = note + " · " + duration(seconds);
     if (j.ref?.duration && Math.abs(seconds - j.ref.duration) > Math.max(5, j.ref.duration * .05)) j
       .note += " · Duration differs from the catalog (" + duration(j.ref.duration) +
@@ -967,6 +979,7 @@
     url: el("proxy-url"),
     user: el("proxy-user"),
     pass: el("proxy-pass"),
+    backup: el("proxy-backup"),
     test: el("proxy-test")
   };
   const filterEls = {
@@ -983,6 +996,7 @@
     proxyEls.url.value = p.url;
     proxyEls.user.value = p.username;
     proxyEls.pass.value = p.password;
+    proxyEls.backup.checked = !!p.backup;
     for (const category of Proxy.filterCategories) {
       filterEls[category].checked = p.categories.includes(category);
     }
@@ -993,7 +1007,8 @@
       enabled: proxyEls.enabled.checked,
       url: proxyEls.url.value.trim(),
       username: proxyEls.user.value,
-      password: proxyEls.pass.value
+      password: proxyEls.pass.value,
+      backup: proxyEls.backup.checked
     };
     /* Never save a broken proxy setting: an enabled proxy needs a valid URL
        and header-safe credentials, or every request would fail closed. The
@@ -1030,7 +1045,7 @@
     e.preventDefault();
     saveProxy();
   });
-  for (const key of ["enabled", "url", "user", "pass"]) {
+  for (const key of ["enabled", "url", "user", "pass", "backup"]) {
     proxyEls[key].addEventListener("change", saveProxy);
   }
   for (const category of Proxy.filterCategories) {

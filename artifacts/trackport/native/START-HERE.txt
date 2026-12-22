@@ -79,6 +79,10 @@ audio downloads, and the proxy test — goes through it. When it is off, the app
 behaves exactly as before. Bad
 proxy settings fail closed (the request is refused instead of fetching
 directly). The proxy settings are saved in the browser's local storage.
+The Backup route checkbox is off by default: when it is on and the proxy
+fails or YouTube refuses a request, Trackport retries that request once
+without the proxy and marks the result "Backup route: direct connection".
+The proxy test and Tor check never use the backup route.
 
 Contents
 

@@ -13,15 +13,27 @@ REQUIRED = (
     "source/app/playlist.js",
     "source/src/server.c",
 )
-EXE_MARKERS = (b"/api/youtube-search", b"/api/proxy-test", b"X-Proxy-Enabled")
+EXE_MARKERS = (
+    b"/api/youtube-search",
+    b"/api/proxy-test",
+    b"X-Proxy-Enabled",
+    b"X-Trackport-Backup-Route",
+    b"X-Trackport-Route",
+)
 SOURCE_MARKERS = {
-    "source/src/server.c": (b"/api/youtube-search", b"/api/proxy-test", b"X-Proxy-Enabled"),
+    "source/src/server.c": (
+        b"/api/youtube-search",
+        b"/api/proxy-test",
+        b"X-Proxy-Enabled",
+        b"X-Trackport-Backup-Route",
+    ),
     "source/app/proxy.js": (
         b"proxyEnabled",
         b"proxyUrl",
         b"proxyUsername",
         b"proxyPassword",
         b"localProxyBlockedDomains",
+        b"proxyBackup",
     ),
 }
 

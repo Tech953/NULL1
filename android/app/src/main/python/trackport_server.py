@@ -226,6 +226,48 @@ def parse_local_filters(headers) -> dict[str, set[str]]:
     }
 
 
+def parse_backup_route(headers) -> bool:
+    """The backup route is off unless the app sends the exact opt-in value."""
+    value = _single_header(headers, "X-Trackport-Backup-Route")
+    if value is None:
+        return False
+    if value != "direct":
+        raise RequestProblem(400, "Bad Request", "Invalid backup route setting.")
+    return True
+
+
+def _run_with_backup(proxy, backup, action):
+    """Runs action(proxy) and returns (result, used_direct).
+
+    With the backup route enabled, a failed request through the proxy is
+    retried once without the proxy. Local filters still apply to the retry.
+    """
+    if not proxy:
+        return action(None), False
+    try:
+        return action(proxy), False
+    except RequestProblem as problem:
+        if problem.status < 500:
+            raise
+        if not backup:
+            raise RequestProblem(
+                problem.status,
+                problem.reason,
+                problem.message + " Trackport did not connect directly.",
+            ) from problem
+        try:
+            result = action(None)
+        except RequestProblem as direct_problem:
+            raise RequestProblem(
+                problem.status,
+                problem.reason,
+                problem.message
+                + " The direct backup route also failed: "
+                + direct_problem.message,
+            ) from direct_problem
+        return result, True
+
+
 def _require_category(filters: dict[str, set[str]], category: str) -> None:
     if category not in filters["categories"]:
         labels = {
@@ -396,8 +438,7 @@ def _fetch_to_file(
             raise RequestProblem(
                 502,
                 "Proxy Request Failed",
-                "The request could not be completed through the configured proxy. "
-                "No direct fallback was attempted.",
+                "The request could not be completed through the configured proxy.",
             )
         raise RequestProblem(
             502,
@@ -549,7 +590,7 @@ def search_youtube(
         ) from error
     except Exception:
         message = (
-            "YouTube search failed through the configured proxy. No direct fallback was attempted."
+            "YouTube search failed through the configured proxy."
             if proxy
             else "YouTube search failed. Check yt-dlp and the network connection."
         )
@@ -689,7 +730,7 @@ def _youtube_playlist(playlist_id: str, proxy, filters) -> dict:
         raise RequestProblem(
             502,
             "Playlist Unavailable",
-            "Could not read this YouTube playlist through the configured proxy. No direct fallback was attempted."
+            "Could not read this YouTube playlist through the configured proxy."
             if proxy
             else "Could not read this YouTube playlist. Check that it is public.",
         )
@@ -837,25 +878,23 @@ def resolve_youtube(
                 message = (
                     "YouTube refused this request through Orbot/Tor with a sign-in or bot "
                     "check. Request a new Tor circuit in Orbot, or turn the proxy off and "
-                    "retry. Trackport did not connect directly."
+                    "retry."
                 )
             else:
                 message = (
                     "YouTube could not resolve this audio stream through Orbot/Tor. "
                     "YouTube may refuse the current Tor exit. Try requesting a new Tor circuit "
-                    "in Orbot, then retry. Trackport did not connect directly."
+                    "in Orbot, then retry."
                 )
         elif proxy:
             if bot_check:
                 message = (
                     "YouTube refused this request through the configured proxy with a "
-                    "sign-in or bot check. Check the proxy or turn it off, then retry. "
-                    "No direct fallback was attempted."
+                    "sign-in or bot check. Check the proxy or turn it off, then retry."
                 )
             else:
                 message = (
-                    "YouTube stream resolution failed through the configured proxy. "
-                    "No direct fallback was attempted."
+                    "YouTube stream resolution failed through the configured proxy."
                 )
         elif bot_check:
             message = (
@@ -886,11 +925,14 @@ def _make_handler(web_root: Path, cache_dir: Path):
             length: int,
             body=None,
             head: bool = False,
+            direct: bool = False,
         ) -> None:
             self.send_response(status, reason)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(length))
             self.send_header("Connection", "close")
+            if direct:
+                self.send_header("X-Trackport-Route", "direct")
             for name, value in SECURITY_HEADERS:
                 self.send_header(name, value)
             self.end_headers()
@@ -1016,18 +1058,24 @@ def _make_handler(web_root: Path, cache_dir: Path):
                 }:
                     raise RequestProblem(404, "Not Found", "Unknown action.")
                 proxy = parse_proxy(self.headers)
+                backup = parse_backup_route(self.headers)
                 local_filters = parse_local_filters(self.headers)
                 if proxy:
                     _require_domain_allowed(proxy["url"], local_filters)
 
                 if self.path == "/api/youtube-search":
-                    result = search_youtube(value, proxy, local_filters)
+                    result, direct = _run_with_backup(
+                        proxy,
+                        backup,
+                        lambda p: search_youtube(value, p, local_filters),
+                    )
                     self._respond(
                         200,
                         "OK",
                         "application/x-ndjson; charset=utf-8",
                         len(result),
                         body=result,
+                        direct=direct,
                     )
                     return
 
@@ -1058,13 +1106,20 @@ def _make_handler(web_root: Path, cache_dir: Path):
                     return
 
                 if self.path == "/api/playlist-link":
-                    result = read_playlist_link(value, proxy, cache_dir, local_filters)
+                    result, direct = _run_with_backup(
+                        proxy,
+                        backup,
+                        lambda p: read_playlist_link(
+                            value, p, cache_dir, local_filters
+                        ),
+                    )
                     self._respond(
                         200,
                         "OK",
                         "application/json; charset=utf-8",
                         len(result),
                         body=result,
+                        direct=direct,
                     )
                     return
 
@@ -1081,11 +1136,15 @@ def _make_handler(web_root: Path, cache_dir: Path):
                             "Bad Request",
                             "Enter a valid catalog URL.",
                         )
-                    result = _read_small_response(
-                        value,
+                    result, direct = _run_with_backup(
                         proxy,
-                        cache_dir,
-                        local_filters=local_filters,
+                        backup,
+                        lambda p: _read_small_response(
+                            value,
+                            p,
+                            cache_dir,
+                            local_filters=local_filters,
+                        ),
                     )
                     self._respond(
                         200,
@@ -1093,37 +1152,56 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         "application/json; charset=utf-8",
                         len(result),
                         body=result,
+                        direct=direct,
                     )
                     return
 
                 _require_category(local_filters, "audio")
                 if youtube_video_id(value):
-                    value, stream_headers = resolve_youtube(
-                        value, proxy, local_filters
-                    )
+
+                    def fetch_audio(p):
+                        stream_url, stream_headers = resolve_youtube(
+                            value, p, local_filters
+                        )
+                        path, _ = _fetch_to_file(
+                            stream_url,
+                            p,
+                            cache_dir,
+                            AUDIO_LIMIT,
+                            300,
+                            stream_headers,
+                            local_filters,
+                        )
+                        return path
+
                 else:
-                    stream_headers = {}
                     if not valid_audio_url(value):
                         raise RequestProblem(
                             400,
                             "Bad Request",
                             "Enter a valid direct HTTPS download URL, or use the Track link tab.",
                         )
-                path, _ = _fetch_to_file(
-                    value,
-                    proxy,
-                    cache_dir,
-                    AUDIO_LIMIT,
-                    300,
-                    stream_headers,
-                    local_filters,
-                )
+
+                    def fetch_audio(p):
+                        path, _ = _fetch_to_file(
+                            value,
+                            p,
+                            cache_dir,
+                            AUDIO_LIMIT,
+                            300,
+                            None,
+                            local_filters,
+                        )
+                        return path
+
+                path, direct = _run_with_backup(proxy, backup, fetch_audio)
                 self._respond(
                     200,
                     "OK",
                     "application/octet-stream",
                     path.stat().st_size,
                     body=path,
+                    direct=direct,
                 )
             except RequestProblem as problem:
                 self._message(problem.status, problem.reason, problem.message)

@@ -17,6 +17,7 @@ These builds use the current shared Trackport interface and the local loopback s
 
 ## YouTube and proxy notes
 
-- When a proxy or Tor is enabled, all Trackport traffic uses it and there is no direct fallback. If the proxy or Orbot is down, requests fail with an error instead of connecting directly.
-- YouTube can refuse a request with a sign-in or bot check. This is more common with Tor exits and proxy server addresses. Trackport shows the refusal and suggests a new Tor circuit or turning the proxy off; it never switches to a direct connection by itself.
+- When a proxy or Tor is enabled, all Trackport traffic uses it. If the proxy or Orbot is down, requests fail with an error instead of connecting directly.
+- YouTube can refuse a request with a sign-in or bot check. This is more common with Tor exits and proxy server addresses. Trackport shows the refusal and suggests a new Tor circuit or turning the proxy off.
+- New Backup route option (Proxy section, off by default): when the proxy fails or YouTube refuses a request, Trackport retries that request once without the proxy. The queue, playlist messages and search notices then say “Backup route: direct connection”. The proxy test and Tor check never use the backup route. When the option is off, Trackport never connects directly while a proxy is on.
 - Invalid proxy or blocked-domain entries in the app are not saved. The last valid settings stay active.

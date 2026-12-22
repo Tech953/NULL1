@@ -1,5 +1,6 @@
 import email.message
 import importlib.util
+import json
 import sys
 import tempfile
 import types
@@ -289,15 +290,20 @@ class TrackportServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cache:
             with patch.dict(sys.modules, {"requests": fake_requests}):
                 with self.assertRaises(server.RequestProblem) as error:
-                    server._fetch_to_file(
-                        "https://artist.example/audio.mp3",
+                    server._run_with_backup(
                         proxy,
-                        Path(cache),
-                        server.AUDIO_LIMIT,
-                        18,
+                        False,
+                        lambda p: server._fetch_to_file(
+                            "https://artist.example/audio.mp3",
+                            p,
+                            Path(cache),
+                            server.AUDIO_LIMIT,
+                            18,
+                        ),
                     )
         self.assertEqual(session.calls, 1)
-        self.assertIn("No direct fallback", error.exception.message)
+        self.assertIn("configured proxy", error.exception.message)
+        self.assertIn("did not connect directly", error.exception.message)
 
     def test_ytdlp_receives_the_same_proxy_configuration(self):
         options = server._yt_dlp_options(
@@ -339,9 +345,15 @@ class TrackportServerTests(unittest.TestCase):
         }
         with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
             with self.assertRaises(server.RequestProblem) as error:
-                server.search_youtube("track title artist", proxy)
+                server._run_with_backup(
+                    proxy,
+                    False,
+                    lambda p: server.search_youtube("track title artist", p),
+                )
+        self.assertEqual(len(seen_options), 1)
         self.assertEqual(seen_options[0]["proxy"], proxy["request_url"])
-        self.assertIn("No direct fallback", error.exception.message)
+        self.assertIn("configured proxy", error.exception.message)
+        self.assertIn("did not connect directly", error.exception.message)
 
     def test_youtube_resolution_error_explains_orbot_exit_failure(self):
         class FailingYtDlp:
@@ -365,8 +377,12 @@ class TrackportServerTests(unittest.TestCase):
         }
         with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
             with self.assertRaises(server.RequestProblem) as error:
-                server.resolve_youtube(
-                    "https://www.youtube.com/watch?v=abcdefghijk", proxy
+                server._run_with_backup(
+                    proxy,
+                    False,
+                    lambda p: server.resolve_youtube(
+                        "https://www.youtube.com/watch?v=abcdefghijk", p
+                    ),
                 )
         self.assertIn("Orbot/Tor", error.exception.message)
         self.assertIn("new Tor circuit", error.exception.message)
@@ -405,12 +421,18 @@ class TrackportServerTests(unittest.TestCase):
             for proxy in proxies:
                 with self.subTest(proxy=proxy):
                     with self.assertRaises(server.RequestProblem) as error:
-                        server.resolve_youtube(
-                            "https://www.youtube.com/watch?v=abcdefghijk", proxy
+                        server._run_with_backup(
+                            proxy,
+                            False,
+                            lambda p: server.resolve_youtube(
+                                "https://www.youtube.com/watch?v=abcdefghijk", p
+                            ),
                         )
                     self.assertIn("sign-in or bot check", error.exception.message)
                     if proxy:
-                        self.assertIn("direct", error.exception.message)
+                        self.assertIn(
+                            "did not connect directly", error.exception.message
+                        )
 
     def test_non_orbot_proxy_keeps_generic_resolution_error(self):
         class FailingYtDlp:
@@ -434,12 +456,121 @@ class TrackportServerTests(unittest.TestCase):
         }
         with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
             with self.assertRaises(server.RequestProblem) as error:
-                server.resolve_youtube(
-                    "https://www.youtube.com/watch?v=abcdefghijk", proxy
+                server._run_with_backup(
+                    proxy,
+                    False,
+                    lambda p: server.resolve_youtube(
+                        "https://www.youtube.com/watch?v=abcdefghijk", p
+                    ),
                 )
         self.assertIn("configured proxy", error.exception.message)
-        self.assertIn("No direct fallback", error.exception.message)
+        self.assertIn("did not connect directly", error.exception.message)
         self.assertNotIn("Orbot/Tor", error.exception.message)
+
+    def test_backup_route_header_is_validated(self):
+        self.assertFalse(server.parse_backup_route(email.message.Message()))
+        headers = email.message.Message()
+        headers.add_header("X-Trackport-Backup-Route", "direct")
+        self.assertTrue(server.parse_backup_route(headers))
+        bad = email.message.Message()
+        bad.add_header("X-Trackport-Backup-Route", "yes")
+        with self.assertRaises(server.RequestProblem) as error:
+            server.parse_backup_route(bad)
+        self.assertEqual(error.exception.status, 400)
+
+    def test_backup_route_retries_once_direct_and_reports_it(self):
+        calls = []
+        proxy = {
+            "url": "socks5h://127.0.0.1:9050",
+            "request_url": "socks5h://127.0.0.1:9050",
+        }
+
+        def action(p):
+            calls.append(p)
+            if p:
+                raise server.RequestProblem(502, "Blocked", "Blocked through the proxy.")
+            return "ok"
+
+        result, direct = server._run_with_backup(proxy, True, action)
+        self.assertEqual(result, "ok")
+        self.assertTrue(direct)
+        self.assertEqual(len(calls), 2)
+        self.assertIsNone(calls[1])
+
+    def test_backup_route_keeps_client_errors_and_explains_double_failure(self):
+        proxy = {
+            "url": "http://proxy.example:8080",
+            "request_url": "http://proxy.example:8080",
+        }
+        calls = []
+
+        def bad_request(p):
+            calls.append(p)
+            raise server.RequestProblem(400, "Bad Request", "Bad input.")
+
+        with self.assertRaises(server.RequestProblem) as error:
+            server._run_with_backup(proxy, True, bad_request)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(error.exception.status, 400)
+
+        def always_blocked(p):
+            if p:
+                raise server.RequestProblem(502, "Blocked", "Blocked through the proxy.")
+            raise server.RequestProblem(502, "Blocked", "Blocked directly.")
+
+        with self.assertRaises(server.RequestProblem) as error:
+            server._run_with_backup(proxy, True, always_blocked)
+        self.assertIn("Blocked through the proxy.", error.exception.message)
+        self.assertIn(
+            "direct backup route also failed: Blocked directly.",
+            error.exception.message,
+        )
+
+    def test_youtube_search_uses_backup_route_when_enabled(self):
+        seen = []
+
+        class BackupYtDlp:
+            def __init__(self, options):
+                seen.append(options)
+                self.proxy = options.get("proxy")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                if self.proxy:
+                    raise RuntimeError("Sign in to confirm you are not a bot")
+                return {
+                    "entries": [
+                        {
+                            "id": "abcdefghijk",
+                            "title": "Song",
+                            "channel": "Artist",
+                        }
+                    ]
+                }
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = BackupYtDlp
+        proxy = {
+            "url": "socks5h://127.0.0.1:9050",
+            "request_url": "socks5h://127.0.0.1:9050",
+        }
+        with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+            result, direct = server._run_with_backup(
+                proxy,
+                True,
+                lambda p: server.search_youtube("song artist", p),
+            )
+        self.assertTrue(direct)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0].get("proxy"), proxy["request_url"])
+        self.assertNotIn("proxy", seen[1])
+        rows = [json.loads(line) for line in result.decode().splitlines()]
+        self.assertEqual(rows[0]["id"], "abcdefghijk")
 
     def test_loopback_server_sets_csp_and_rejects_wrong_host(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as cache:
