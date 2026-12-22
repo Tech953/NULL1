@@ -1,0 +1,194 @@
+name: Trackport release builds
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v1.0.0"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  checks:
+    name: Check shared app and on-device service
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Run service, policy and playlist tests
+        run: |
+          python3 -m py_compile android/app/src/main/python/trackport_server.py
+          python3 -m unittest discover -s android/tests -v
+          node android/tests/test_local_proxy_policy.js
+          node android/tests/test_playlist_import.js
+
+      - name: Run native smoke build
+        run: python3 artifacts/trackport/native/smoke_build.py
+
+  windows-zip:
+    name: Build Windows release ZIP
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build TinyCC for x86_64 Windows
+        run: |
+          git clone --filter=blob:none https://github.com/TinyCC/tinycc.git /tmp/tinycc
+          cd /tmp/tinycc
+          git checkout 5cef7f3f85b0fbbd4663fd3518ba097d7fe3d738
+          ./configure --disable-static
+          make -j4 cross-x86_64-win32
+
+      - name: Build Trackport.exe and release ZIP
+        run: |
+          cd artifacts/trackport/native
+          python3 build.py --windows \
+            --cc /tmp/tinycc/x86_64-win32-tcc \
+            --extra "-B/tmp/tinycc/win32 -I/tmp/tinycc/include -L/tmp/tinycc" \
+            --package
+
+      - name: Verify release ZIP
+        run: python3 artifacts/trackport/native/verify_package.py artifacts/trackport/native/build/Trackport-Windows-x64.zip
+
+      - name: Upload Windows release ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: trackport-windows-release
+          path: artifacts/trackport/native/build/Trackport-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  android-apk:
+    name: Build Android test APK
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+            ndk;27.2.12479018
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.12"
+
+      - name: Assemble debug APK
+        run: gradle --no-daemon --project-dir android :app:assembleDebug
+
+      - name: Verify APK archive
+        run: |
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          unzip -t "$apk"
+
+      - name: Upload Android test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: trackport-android-release
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish release and refresh repository downloads
+    needs:
+      - windows-zip
+      - android-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download Windows release ZIP
+        uses: actions/download-artifact@v4
+        with:
+          name: trackport-windows-release
+          path: release
+
+      - name: Download Android test APK
+        uses: actions/download-artifact@v4
+        with:
+          name: trackport-android-release
+          path: release
+
+      - name: Prepare release files
+        run: |
+          mv release/app-debug.apk release/Trackport-Android-test.apk
+          cp artifacts/trackport/public/downloads/Trackport-Test-Installer.ps1 release/
+
+      - name: Refresh repository downloads and web files
+        run: |
+          install -m 0644 release/Trackport-Windows-x64.zip artifacts/trackport/public/downloads/Trackport-Windows-x64.zip
+          install -m 0644 release/Trackport-Windows-x64.zip .migration-backup/Trackport-Windows-x64.zip
+          cp artifacts/trackport/native/app/*.js artifacts/trackport/native/app/style.css artifacts/trackport/public/
+          cp artifacts/trackport/native/app/index.html artifacts/trackport/index.html
+          if git diff --quiet; then
+            echo "Repository downloads and web files are already current."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add artifacts/trackport/public artifacts/trackport/index.html .migration-backup/Trackport-Windows-x64.zip
+            git commit -m "Refresh Windows release ZIP and web files [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            TARGET_ARGS=(--target "$GITHUB_SHA")
+          else
+            TAG="${{ github.ref_name }}"
+            TARGET_ARGS=()
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" release/* \
+              "${TARGET_ARGS[@]}" \
+              --title "Trackport $TAG — Windows and Android test builds" \
+              --prerelease \
+              --notes-file .github/release-notes.md
+          fi
