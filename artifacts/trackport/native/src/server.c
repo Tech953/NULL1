@@ -45,6 +45,30 @@ static _Atomic int workers=0,stopping=0;
 #define VALUE(p) atomic_load(p)
 #endif
 
+/* Backup route memory: after a proxy failure and a direct success, the next
+   few requests try the direct backup route first and then check the proxy
+   again. It is used only when the backup route option is on, and it lasts
+   for this server session only. Concurrent requests may race on the count;
+   the heuristic tolerates that. */
+#define ROUTE_SKIP_LIMIT 4
+#ifdef _WIN32
+static volatile LONG route_skip=0;
+#else
+static _Atomic int route_skip=0;
+#endif
+static int take_direct_first(void) {
+    if(VALUE(&route_skip)<=0)return 0;
+    ADD(&route_skip,-1);
+    return 1;
+}
+static void remember_route(int direct_first,int direct) {
+    if(direct_first){
+        if(!direct)ADD(&route_skip,-VALUE(&route_skip));
+    }else if(direct){
+        ADD(&route_skip,ROUTE_SKIP_LIMIT-VALUE(&route_skip));
+    }
+}
+
 static int send_all(Conn c,const void *data,int n) {
     const char *p=data;
     while(n>0){int sent=send(c,p,n,0);if(sent<=0)return 0;p+=sent;n-=sent;}return 1;
@@ -149,13 +173,28 @@ static void send_staged(Conn c,FILE *file,int n,int catalog,int direct){
     }
     fclose(file);
 }
-static void file_response(Conn c,const char *url,int catalog,const struct Proxy *proxy,int backup,int direct){
-    FILE *file=NULL;int n=0,http=0,reason=fetch_file(c,url,catalog?JSON_LIMIT:AUDIO_LIMIT,catalog,proxy,&file,&n,&http);
+static void file_response(Conn c,const char *url,int catalog,const struct Proxy *proxy,int backup){
+    const int proxied=proxy&&proxy->url;
+    const int routes=1+(backup&&proxied?1:0);
     /* Backup route: when explicitly enabled and the proxy attempt fails,
-       retry this request once without the proxy. */
-    if(reason && reason==1 && !direct && backup && proxy && proxy->url && http!=404 && http!=410){
-        file_response(c,url,catalog,NULL,0,1);
-        return;
+       retry this request once without the proxy. After the direct retry
+       works, the next few requests try direct first (see remember_route). */
+    int order[2],count=0;
+    if(routes==2){
+        if(take_direct_first()){order[count++]=0;order[count++]=1;}
+        else{order[count++]=1;order[count++]=0;}
+    }else order[count++]=proxied?1:0;
+    FILE *file=NULL;int n=0,http=0,reason=0,used_direct=0;
+    for(int i=0;i<count;i++){
+        const struct Proxy *p=order[i]?proxy:NULL;
+        reason=fetch_file(c,url,catalog?JSON_LIMIT:AUDIO_LIMIT,catalog,p,&file,&n,&http);
+        if(!reason){
+            used_direct=!order[i]&&proxied;
+            if(routes==2)remember_route(order[0]==0,used_direct);
+            send_staged(c,file,n,catalog,used_direct);
+            return;
+        }
+        if(reason!=1||http==404||http==410||i+1>=count)break;
     }
     if(reason){
         if(reason==3)return;
@@ -168,7 +207,6 @@ static void file_response(Conn c,const char *url,int catalog,const struct Proxy 
         else message(c,502,"Incomplete Transfer","The source did not return a complete download. Check the link, connection and file permissions, then retry.");
         return;
     }
-    send_staged(c,file,n,catalog,direct);
 }
 /* Fetches a small test URL through the configured proxy and reports only
    success or failure; the fetched body is discarded. */
@@ -251,10 +289,26 @@ static void youtube_search_response(Conn c,const char *query,const struct Proxy 
     }
     char *raw=malloc(1024*1024+1);char *safe=malloc(128*1024);
     if(!raw||!safe){free(raw);free(safe);message(c,507,"Temp File Error","Not enough memory to prepare the YouTube search.");return;}
-    size_t raw_len=0;int result=ytdlp_search(query,proxy,raw,1024*1024+1,&raw_len),direct=0,retried=0;
-    if(result==2 && backup && proxy && proxy->url){
-        retried=1;raw_len=0;result=ytdlp_search(query,NULL,raw,1024*1024+1,&raw_len);direct=!result;
+    /* Backup route: when explicitly enabled, a failed proxy search runs
+       once without the proxy. After that works, later searches try direct
+       first for a few requests (see take_direct_first). */
+    const int proxied=proxy&&proxy->url;
+    const int backup_on=backup&&proxied;
+    const int direct_first=backup_on&&take_direct_first();
+    size_t raw_len=0;int result,direct=0,retried=0;
+    if(direct_first){
+        result=ytdlp_search(query,NULL,raw,1024*1024+1,&raw_len);
+        if(!result)direct=1;
+        else if(result==2){
+            retried=1;raw_len=0;result=ytdlp_search(query,proxy,raw,1024*1024+1,&raw_len);
+        }
+    }else{
+        result=ytdlp_search(query,proxy,raw,1024*1024+1,&raw_len);
+        if(result==2&&backup_on){
+            retried=1;raw_len=0;result=ytdlp_search(query,NULL,raw,1024*1024+1,&raw_len);direct=!result;
+        }
     }
+    if(backup_on)remember_route(direct_first,direct);
     if(result){
         free(raw);free(safe);
         if(result==1)message(c,503,"yt-dlp Required","yt-dlp was not found on PATH. Install yt-dlp to search or download YouTube matches.");
@@ -300,24 +354,30 @@ static void youtube_audio_response(Conn c,const char *watch_url,const struct Pro
        on that second try, since YouTube ties a stream URL to the address
        that asked for it. */
     const int routes=1+(backup&&proxied?1:0);
+    int order[2],count=0;
+    if(routes==2){
+        if(take_direct_first()){order[count++]=0;order[count++]=1;}
+        else{order[count++]=1;order[count++]=0;}
+    }else order[count++]=proxied?1:0;
     int direct=0,result=2,reason=0,http=0,n=0;
     FILE *file=NULL;
-    for(int attempt=0;attempt<routes;attempt++){
-        const struct Proxy *p=attempt?NULL:proxy;
+    for(int attempt=0;attempt<count;attempt++){
+        const struct Proxy *p=order[attempt]?proxy:NULL;
         size_t length=0;stream[0]=0;
         result=ytdlp_resolve(watch_url,p,stream,URL_CAP+1,&length);
         if(result){
-            if(result==2&&attempt+1<routes)continue;
+            if(result==2&&attempt+1<count)continue;
             break;
         }
         if(!valid_url(stream,0)){result=5;break;}
         reason=fetch_file(c,stream,AUDIO_LIMIT,0,p,&file,&n,&http);
         if(!reason){
-            direct=attempt>0;
+            direct=!order[attempt]&&proxied;
+            if(routes==2)remember_route(order[0]==0,direct);
             send_staged(c,file,n,0,direct);
             free(stream);return;
         }
-        if(reason==1&&http!=404&&http!=410&&attempt+1<routes)continue;
+        if(reason==1&&http!=404&&http!=410&&attempt+1<count)continue;
         break;
     }
     free(stream);
@@ -397,7 +457,7 @@ static void serve(Conn c){
     }
     if(!catalog&&youtube_video_url(url)){youtube_audio_response(c,url,&proxy,backup);return;}
     if(!valid_url(url,catalog)){message(c,400,"Bad Request","Enter a valid direct HTTPS download URL, or use the Track link tab.");return;}
-    file_response(c,url,catalog,&proxy,backup,0);
+    file_response(c,url,catalog,&proxy,backup);
 }
 static void handle(Conn c){serve(c);ADD(&workers,-1);}
 int main(int argc,char **argv){

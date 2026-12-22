@@ -27,6 +27,9 @@ spec.loader.exec_module(server)
 
 
 class TrackportServerTests(unittest.TestCase):
+    def setUp(self):
+        server._reset_contingency_memory()
+
     def test_catalog_allowlist_is_exact(self):
         self.assertTrue(
             server.valid_catalog_url(
@@ -401,6 +404,45 @@ class TrackportServerTests(unittest.TestCase):
         self.assertEqual(seen_clients, ["android"])
         self.assertIn("did not connect directly", error.exception.message)
 
+    def test_youtube_resolution_starts_with_last_working_client(self):
+        seen_clients = []
+
+        class LastClientYtDlp:
+            def __init__(self, options):
+                self.client = options["extractor_args"]["youtube"][
+                    "player_client"
+                ][0]
+                seen_clients.append(self.client)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                if self.client != "ios":
+                    raise RuntimeError(
+                        "ERROR: [youtube] abcdefghijk: Sign in to confirm you are not a bot."
+                    )
+                return {
+                    "url": "https://stream.example/audio",
+                    "http_headers": {},
+                }
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = LastClientYtDlp
+        with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+            server.resolve_youtube(
+                "https://www.youtube.com/watch?v=abcdefghijk", None
+            )
+            self.assertEqual(seen_clients, ["android", "ios"])
+            seen_clients.clear()
+            server.resolve_youtube(
+                "https://www.youtube.com/watch?v=abcdefghijk", None
+            )
+        self.assertEqual(seen_clients, ["ios"])
+
     def test_youtube_search_failure_with_proxy_does_not_fall_back(self):
         seen_options = []
 
@@ -605,6 +647,84 @@ class TrackportServerTests(unittest.TestCase):
             "direct backup route also failed: Blocked directly.",
             error.exception.message,
         )
+
+    def test_backup_route_remembers_direct_success_for_a_few_requests(self):
+        proxy = {
+            "url": "socks5h://127.0.0.1:9050",
+            "request_url": "socks5h://127.0.0.1:9050",
+        }
+        calls = []
+
+        def proxy_blocked(p):
+            calls.append(p is not None)
+            if p:
+                raise server.RequestProblem(
+                    502, "Blocked", "Blocked through the proxy."
+                )
+            return "ok"
+
+        result, direct = server._run_with_backup(proxy, True, proxy_blocked)
+        self.assertEqual(result, "ok")
+        self.assertTrue(direct)
+        self.assertEqual(calls, [True, False])
+
+        for _ in range(server.ROUTE_SKIP_LIMIT):
+            calls.clear()
+            result, direct = server._run_with_backup(proxy, True, proxy_blocked)
+            self.assertTrue(direct)
+            self.assertEqual(calls, [False])
+        calls.clear()
+        result, direct = server._run_with_backup(proxy, True, proxy_blocked)
+        self.assertTrue(direct)
+        self.assertEqual(calls, [True, False])
+
+    def test_route_memory_is_ignored_without_backup_and_clears_when_proxy_works(
+        self,
+    ):
+        proxy = {
+            "url": "socks5h://127.0.0.1:9050",
+            "request_url": "socks5h://127.0.0.1:9050",
+        }
+        calls = []
+
+        def direct_only_ok(p):
+            calls.append(p is not None)
+            if p:
+                raise server.RequestProblem(
+                    502, "Blocked", "Blocked through the proxy."
+                )
+            return "ok"
+
+        server._run_with_backup(proxy, True, direct_only_ok)
+
+        calls.clear()
+
+        def proxy_only_fails(p):
+            calls.append(p is not None)
+            raise server.RequestProblem(502, "Blocked", "Blocked through the proxy.")
+
+        with self.assertRaises(server.RequestProblem) as error:
+            server._run_with_backup(proxy, False, proxy_only_fails)
+        self.assertEqual(calls, [True])
+        self.assertIn("did not connect directly", error.exception.message)
+
+        calls.clear()
+
+        def direct_fails_proxy_ok(p):
+            calls.append(p is not None)
+            if p is None:
+                raise server.RequestProblem(502, "Blocked", "Blocked directly.")
+            return "ok"
+
+        result, direct = server._run_with_backup(proxy, True, direct_fails_proxy_ok)
+        self.assertEqual(result, "ok")
+        self.assertFalse(direct)
+        self.assertEqual(calls, [False, True])
+
+        calls.clear()
+        result, direct = server._run_with_backup(proxy, True, direct_only_ok)
+        self.assertTrue(direct)
+        self.assertEqual(calls, [True, False])
 
     def test_youtube_search_uses_backup_route_when_enabled(self):
         seen = []

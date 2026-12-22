@@ -293,14 +293,29 @@ int ytdlp_search(const char *query,const struct Proxy *proxy,char *output,size_t
 
 int ytdlp_resolve(const char *watch_url,const struct Proxy *proxy,char *output,size_t capacity,size_t *length) {
     static const char *clients[]={"android","ios","tv","web_safari"};
+    /* Remember the client that last resolved a stream, so later tracks start
+       with it instead of repeating failed clients. A torn read of hint only
+       fails the match below and restores the default order. */
+    static char hint[16];
     char proxy_url[2048];
     if(!watch_url||strlen(watch_url)>512||!proxy_for_ytdlp(proxy,proxy_url,sizeof(proxy_url)))return 2;
+    char remembered[16];
+    memcpy(remembered,hint,sizeof(remembered));
+    remembered[sizeof(remembered)-1]=0;
+    const size_t client_count=sizeof(clients)/sizeof(clients[0]);
+    const char *order[sizeof(clients)/sizeof(clients[0])];size_t count=0;
+    if(remembered[0]){
+        for(size_t c=0;c<client_count;c++)
+            if(!strcmp(remembered,clients[c]))order[count++]=clients[c];
+    }
+    for(size_t c=0;c<client_count;c++)
+        if(!remembered[0]||strcmp(remembered,clients[c]))order[count++]=clients[c];
     /* YouTube can refuse one player client while another works. Try the next
        client only when the failure is not a proxy or network problem. */
     int result=2;
-    for(size_t c=0;c<sizeof(clients)/sizeof(clients[0]);c++){
+    for(size_t c=0;c<count;c++){
         char client_arg[64];
-        if(snprintf(client_arg,sizeof(client_arg),"youtube:player_client=%s",clients[c])>=(int)sizeof(client_arg))return 2;
+        if(snprintf(client_arg,sizeof(client_arg),"youtube:player_client=%s",order[c])>=(int)sizeof(client_arg))return 2;
         char *args[32];int i=0;
         args[i++]="yt-dlp";args[i++]="--ignore-config";args[i++]="--no-warnings";args[i++]="--no-progress";
         args[i++]="--get-url";args[i++]="--format";args[i++]="bestaudio/best";args[i++]="--no-playlist";
@@ -314,7 +329,11 @@ int ytdlp_resolve(const char *watch_url,const struct Proxy *proxy,char *output,s
         if(!result){
             size_t n=0;while(n<*length&&output[n]!='\r'&&output[n]!='\n')n++;
             output[n]=0;*length=n;
-            if(n)break;
+            if(n){
+                memset(hint,0,sizeof(hint));
+                memcpy(hint,order[c],strlen(order[c]));
+                break;
+            }
             result=2;
         }
         if(result!=2||ytdlp_network_failure(errors))break;

@@ -236,16 +236,65 @@ def parse_backup_route(headers) -> bool:
     return True
 
 
+# After the backup route works directly, the next few requests try the direct
+# route first before they check the proxy again. This memory lasts for the
+# current server session and is never used when the backup route is off.
+ROUTE_SKIP_LIMIT = 4
+_route_lock = threading.Lock()
+_route_direct_skip = 0
+
+
+def _take_direct_first() -> bool:
+    global _route_direct_skip
+    with _route_lock:
+        if _route_direct_skip <= 0:
+            return False
+        _route_direct_skip -= 1
+        return True
+
+
+def _remember_route(direct_first: bool, direct: bool) -> None:
+    global _route_direct_skip
+    with _route_lock:
+        if direct_first:
+            if not direct:
+                _route_direct_skip = 0
+        elif direct:
+            _route_direct_skip = ROUTE_SKIP_LIMIT
+
+
+def _reset_contingency_memory() -> None:
+    """Forget the remembered client and route. Used by tests."""
+    global _route_direct_skip, _youtube_client_hint
+    with _route_lock:
+        _route_direct_skip = 0
+    with _youtube_client_lock:
+        _youtube_client_hint = None
+
+
 def _run_with_backup(proxy, backup, action):
     """Runs action(proxy) and returns (result, used_direct).
 
     With the backup route enabled, a failed request through the proxy is
     retried once without the proxy. Local filters still apply to the retry.
+    After the direct retry works, the next few requests try the direct backup
+    route first, then check the proxy again.
     """
     if not proxy:
         return action(None), False
+    direct_first = backup and _take_direct_first()
+    direct_problem = None
+    if direct_first:
+        try:
+            result = action(None)
+        except RequestProblem as problem:
+            if problem.status < 500:
+                raise
+            direct_problem = problem
+        else:
+            return result, True
     try:
-        return action(proxy), False
+        result = action(proxy)
     except RequestProblem as problem:
         if problem.status < 500:
             raise
@@ -255,9 +304,7 @@ def _run_with_backup(proxy, backup, action):
                 problem.reason,
                 problem.message + " Trackport did not connect directly.",
             ) from problem
-        try:
-            result = action(None)
-        except RequestProblem as direct_problem:
+        if direct_problem is not None:
             raise RequestProblem(
                 problem.status,
                 problem.reason,
@@ -265,7 +312,20 @@ def _run_with_backup(proxy, backup, action):
                 + " The direct backup route also failed: "
                 + direct_problem.message,
             ) from direct_problem
+        try:
+            result = action(None)
+        except RequestProblem as direct_failure:
+            raise RequestProblem(
+                problem.status,
+                problem.reason,
+                problem.message
+                + " The direct backup route also failed: "
+                + direct_failure.message,
+            ) from direct_failure
+        _remember_route(False, True)
         return result, True
+    _remember_route(direct_first, False)
+    return result, False
 
 
 def _require_category(filters: dict[str, set[str]], category: str) -> None:
@@ -510,6 +570,26 @@ def _read_small_response(
 # stops at once on a proxy or network failure, where another client cannot
 # help.
 YOUTUBE_CLIENTS = ("android", "ios", "tv", "web_safari")
+# Remember the client that last resolved a stream, so later tracks in the
+# same server session start with it instead of repeating failed clients.
+_youtube_client_lock = threading.Lock()
+_youtube_client_hint: str | None = None
+
+
+def _youtube_client_order() -> tuple[str, ...]:
+    with _youtube_client_lock:
+        hint = _youtube_client_hint
+    if hint in YOUTUBE_CLIENTS:
+        return (hint,) + tuple(client for client in YOUTUBE_CLIENTS if client != hint)
+    return YOUTUBE_CLIENTS
+
+
+def _remember_youtube_client(client: str) -> None:
+    global _youtube_client_hint
+    with _youtube_client_lock:
+        _youtube_client_hint = client
+
+
 YOUTUBE_NETWORK_ERRORS = (
     "timed out",
     "timeout",
@@ -886,10 +966,11 @@ def resolve_youtube(
     info = None
     failed = True
     detail = ""
-    for client in YOUTUBE_CLIENTS:
+    for client in _youtube_client_order():
         try:
             with YoutubeDL(_yt_dlp_options(proxy, client)) as ytdlp:
                 info = ytdlp.extract_info(value, download=False)
+            _remember_youtube_client(client)
             failed = False
             break
         except Exception as error:
