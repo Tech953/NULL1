@@ -394,8 +394,8 @@ class MainActivity : Activity() {
         return exact + wildcards
     }
 
-    /* Maps an accept attribute entry to a MIME type. Accept entries can be
-       MIME types (audio/*, text/plain) or file extensions (.txt, .csv). */
+    /* Maps an accept attribute entry to a MIME type. An entry can be a MIME
+       type such as text/plain, or a file extension such as .txt or .csv. */
     private fun chooserMimeType(value: String): String? {
         val entry = value.trim().lowercase()
         if (entry.isEmpty()) return null
