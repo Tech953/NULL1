@@ -11,6 +11,10 @@
  *
  * Settings persist in localStorage under proxyEnabled, proxyUrl,
  * proxyUsername and proxyPassword. The proxy is off by default.
+ *
+ * An optional YouTube cookies file is also handled here. It is off by default
+ * and never saved: the file text goes to the local server once, stays in page
+ * memory and in the server session only, and is deleted on clear or session end.
  */
 const Proxy = (() => {
   const KEYS = {
@@ -68,6 +72,10 @@ const Proxy = (() => {
   }
 
   let current = load();
+
+  /* YouTube cookies: sign-in data for yt-dlp. Off by default. */
+  const COOKIES_LIMIT = 256 * 1024;
+  let cookies = { on: false, name: "" };
 
   function save(patch) {
     current = { ...current, ...patch };
@@ -145,31 +153,52 @@ const Proxy = (() => {
      closed instead of fetching directly. On-device filters are Android-only;
      the shared Windows build keeps its existing C-server behavior. */
   function headers() {
-    let local = {};
+    const h = {};
     if (LOCAL_FILTERS_AVAILABLE) {
       const categories = normalizedCategories(),
         blocked = parseBlockedDomains(current.blockedDomains);
       if (!blocked.valid) throw Error(blocked.error);
-      local = {
-        "X-Trackport-Local-Filters": "1",
-        "X-Trackport-Allow-Categories": categories.join(",")
-      };
+      h["X-Trackport-Local-Filters"] = "1";
+      h["X-Trackport-Allow-Categories"] = categories.join(",");
       if (blocked.domains.length) {
-        local["X-Trackport-Block-Domains"] = blocked.domains.join(",");
+        h["X-Trackport-Block-Domains"] = blocked.domains.join(",");
       }
     }
-    if (!current.enabled) return local;
-    /* Always signal enabled state. If the saved URL is invalid, omitting
-       X-Proxy-Enabled would make the server fall back to a direct request. */
-    const h = { ...local, "X-Proxy-Enabled": "1" };
-    if (validUrl(current.url)) h["X-Proxy-Url"] = current.url;
-    if (current.username) h["X-Proxy-User"] = current.username;
-    if (current.password) h["X-Proxy-Pass"] = current.password;
-    /* Backup route: when on, the local server may retry a failed request
-       once without the proxy. Off by default so a proxy or Tor setting
-       never leaks a direct connection. */
-    if (current.backup) h["X-Trackport-Backup-Route"] = "direct";
+    if (current.enabled) {
+      /* Always signal enabled state. If the saved URL is invalid, omitting
+         X-Proxy-Enabled would make the server fall back to a direct request. */
+      h["X-Proxy-Enabled"] = "1";
+      if (validUrl(current.url)) h["X-Proxy-Url"] = current.url;
+      if (current.username) h["X-Proxy-User"] = current.username;
+      if (current.password) h["X-Proxy-Pass"] = current.password;
+      /* Backup route: when on, the local server may retry a failed request
+         once without the proxy. Off by default so a proxy or Tor setting
+         never leaks a direct connection. */
+      if (current.backup) h["X-Trackport-Backup-Route"] = "direct";
+    }
+    /* Cookies: when on, the local server uses the session cookies file for
+       YouTube requests. The proxy test and Tor check never use cookies. */
+    if (cookies.on) h["X-Trackport-Cookies"] = "on";
     return h;
+  }
+
+  /* Sends the chosen cookies.txt text to the local server, which keeps it in
+     a private temporary file for this session. The page keeps only the file
+     name. Nothing is saved to local storage. */
+  async function setCookies(name, text, signal) {
+    if (typeof text !== "string" || !text.length) throw Error("The cookies file is empty.");
+    if (text.length > COOKIES_LIMIT) throw Error("The cookies file is too large. Use a file up to 256 KiB.");
+    await Transfer.webFetch("/api/cookies", text, signal);
+    cookies = {
+      on: true,
+      name: typeof name === "string" && name.trim() ? name.trim().slice(0, 120) : "cookies.txt"
+    };
+    return { ...cookies };
+  }
+
+  async function clearCookies(signal) {
+    await Transfer.webFetch("/api/cookies", "", signal);
+    cookies = { on: false, name: "" };
   }
 
   /* Fetches a small test URL through the configured proxy via the local
@@ -212,6 +241,8 @@ const Proxy = (() => {
     torAvailable: LOCAL_FILTERS_AVAILABLE,
     torUrl: TOR_URL,
     save,
+    setCookies,
+    clearCookies,
     validUrl,
     validCredentials,
     headers,
@@ -220,6 +251,9 @@ const Proxy = (() => {
     test,
     get current() {
       return current;
+    },
+    get cookies() {
+      return { ...cookies };
     }
   };
 })();

@@ -1111,5 +1111,55 @@
     }
   };
   showProxy();
+  /* YouTube cookies file: off by default. The page keeps only the file name;
+     the local server holds the cookies for this session and deletes them on
+     clear or session end. */
+  const cookieEls = {
+    choose: el("cookies-choose"),
+    clear: el("cookies-clear"),
+    picker: el("cookies-picker"),
+    status: el("cookies-status"),
+    msg: el("cookies-msg")
+  };
+  function showCookies() {
+    const c = Proxy.cookies;
+    cookieEls.clear.hidden = !c.on;
+    cookieEls.status.textContent = c.on ?
+      "On: " + c.name + " · used for YouTube requests in this session." :
+      "Off. Trackport does not use cookies.";
+  }
+  cookieEls.choose.onclick = () => {
+    cookieEls.picker.value = "";
+    cookieEls.picker.click();
+  };
+  cookieEls.picker.onchange = async () => {
+    const file = cookieEls.picker.files?.[0];
+    if (!file) return;
+    msg("cookies-msg", "");
+    try {
+      if (file.size > 256 * 1024) throw Error("The cookies file is too large. Use a file up to 256 KiB.");
+      await Proxy.setCookies(file.name, await file.text());
+      msg("cookies-msg", "Cookies file loaded for this session.");
+    } catch (err) {
+      msg("cookies-msg", err.message || "Could not load the cookies file.");
+    } finally {
+      cookieEls.picker.value = "";
+      showCookies();
+    }
+  };
+  cookieEls.clear.onclick = async () => {
+    cookieEls.clear.disabled = true;
+    msg("cookies-msg", "");
+    try {
+      await Proxy.clearCookies();
+      msg("cookies-msg", "Cookies removed.");
+    } catch (err) {
+      msg("cookies-msg", err.message || "Could not remove the cookies.");
+    } finally {
+      cookieEls.clear.disabled = false;
+      showCookies();
+    }
+  };
+  showCookies();
   refresh();
 })();

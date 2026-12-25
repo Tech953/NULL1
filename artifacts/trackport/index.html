@@ -176,6 +176,20 @@
             id="proxy-pass" type="password" autocomplete="off">
           <label class="proxy-toggle"><input id="proxy-backup" type="checkbox"> Backup route: connect
             directly if the proxy or YouTube refuses a request</label>
+          <div class="cookies-box">
+            <h4 id="cookies-title">YouTube cookies file <span class="optional">(optional)</span></h4>
+            <div class="proxy-actions">
+              <button id="cookies-choose" class="secondary" type="button">Choose cookies file</button>
+              <button id="cookies-clear" class="secondary" type="button" hidden>Remove cookies</button>
+            </div>
+            <input id="cookies-picker" type="file" accept=".txt,text/plain" hidden>
+            <p id="cookies-status" class="hint" role="status">Off. Trackport does not use cookies.</p>
+            <p id="cookies-msg" role="status" class="feedback" hidden></p>
+            <p class="hint">If YouTube refuses requests with a sign-in or bot check, load a cookies.txt
+              file exported from your browser. Cookies are sign-in data: keep the file private. Trackport
+              keeps the file only for this session, uses it only for YouTube requests, sends it over the
+              proxy or backup route you chose, and deletes it when you remove it or end the session.</p>
+          </div>
           <div class="proxy-actions">
             <button id="proxy-test" class="secondary" type="button">Test proxy</button>
             <button id="orbot-open" class="secondary" type="button" hidden>Install Orbot</button>
@@ -268,6 +282,12 @@
       for later requests. A change to the proxy URL, credentials, or on/off switch clears the route
       memory, so the proxy is tried first again. When the backup route is off, Trackport shows an error
       instead of connecting directly.</p>
+    <p>If YouTube refuses requests with a sign-in or bot check, you can load a cookies.txt file exported
+      from your browser with Choose cookies file. The cookies file is optional and off by default.
+      Cookies are sign-in data: keep the file private. Trackport sends it only with YouTube requests over
+      the active proxy or backup route, keeps it only for this session, and deletes it when you choose
+      Remove cookies or End session. The proxy test and Tor check never use cookies. Cookies can expire:
+      export a new cookies.txt file if YouTube refuses again.</p>
     <p>On Android, the Proxy section also has on-device request filters. They block Trackport's own
       requests by category or domain on this device; they do not change your network address.</p>
     <p>Closing this tab discards the queue. Save your exports first, then choose End session or close the
