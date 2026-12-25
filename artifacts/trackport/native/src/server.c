@@ -14,12 +14,14 @@
 
 const char trackport_feature_markers[] =
     "X-Proxy-Enabled /api/proxy-test /api/youtube-search "
-    "X-Trackport-Backup-Route X-Trackport-Route youtube:player_client";
+    "X-Trackport-Backup-Route X-Trackport-Route youtube:player_client "
+    "X-Trackport-Cookies /api/cookies Netscape cookies.txt";
 
 #define REQUEST_CAP 16384
 #define URL_CAP 12288
 #define AUDIO_LIMIT (256*1024*1024)
 #define JSON_LIMIT (1024*1024)
+#define COOKIES_LIMIT (256*1024)
 static char authority[64],origin[84];
 #ifdef _WIN32
 static volatile LONG workers=0,stopping=0;
@@ -101,6 +103,53 @@ static void note_proxy_settings(const struct Proxy *proxy) {
         ADD(&route_skip,-VALUE(&route_skip));
     }
     ADD(&route_lock,-1);
+}
+
+/* YouTube cookies file: sign-in data for yt-dlp, stored for this server
+   session only. Guarded by route_lock. The file is deleted when the page
+   removes the cookies, when the session ends, and when the process exits. */
+static char cookie_path[1024];
+static int cookie_ready=0;
+static void forget_cookies(void) {
+    if(!lock_route())return;
+    cookie_ready=0;cookie_path[0]=0;
+    cookie_file_discard();
+    ADD(&route_lock,-1);
+}
+static int store_cookies(const char *data,size_t length) {
+    char path[1024];
+    if(!lock_route())return 0;
+    int ok=cookie_file_store(data,length,path,sizeof(path))==0;
+    if(ok){cookie_ready=1;memcpy(cookie_path,path,strlen(path)+1);}
+    ADD(&route_lock,-1);
+    return ok;
+}
+static int current_cookie_file(char *out,size_t cap) {
+    if(!lock_route())return 0;
+    int ready=cookie_ready&&cookie_path[0]&&strlen(cookie_path)<cap;
+    if(ready)memcpy(out,cookie_path,strlen(cookie_path)+1);
+    ADD(&route_lock,-1);
+    return ready;
+}
+/* Netscape cookies.txt: at least one cookie line, and every non-comment line
+   has seven tab-separated fields. Lines that start with #HttpOnly_ hold
+   cookies; other lines that start with # are comments. */
+static int cookies_format_ok(const char *text,size_t length) {
+    size_t i=0;int cookies=0;
+    while(i<length){
+        size_t start=i;
+        while(i<length&&text[i]!='\n')i++;
+        size_t end=i;
+        if(i<length)i++;
+        if(end>start&&text[end-1]=='\r')end--;
+        if(end==start)continue;
+        if(text[start]=='#'&&!((end-start)>=10&&!memcmp(text+start,"#HttpOnly_",10)))continue;
+        int fields=1;
+        for(size_t j=start;j<end;j++)if(text[j]=='\t')fields++;
+        if(fields!=7)return 0;
+        cookies=1;
+    }
+    return cookies;
 }
 
 static int send_all(Conn c,const void *data,int n) {
@@ -315,7 +364,7 @@ static int youtube_id(const char *raw,size_t n,char out[12]){
         out[i]=(char)ch;
     }out[11]=0;return 1;
 }
-static void youtube_search_response(Conn c,const char *query,const struct Proxy *proxy,int backup){
+static void youtube_search_response(Conn c,const char *query,const struct Proxy *proxy,int backup,const char *cookies){
     size_t query_len=strlen(query);
     if(!query_len||query_len>700){message(c,400,"Bad Request","Enter a track title to search YouTube.");return;}
     for(const unsigned char *p=(const unsigned char *)query;*p;p++){
@@ -331,15 +380,15 @@ static void youtube_search_response(Conn c,const char *query,const struct Proxy 
     const int direct_first=backup_on&&take_direct_first();
     size_t raw_len=0;int result,direct=0,retried=0;
     if(direct_first){
-        result=ytdlp_search(query,NULL,raw,1024*1024+1,&raw_len);
+        result=ytdlp_search(query,NULL,cookies,raw,1024*1024+1,&raw_len);
         if(!result)direct=1;
         else if(result==2){
-            retried=1;raw_len=0;result=ytdlp_search(query,proxy,raw,1024*1024+1,&raw_len);
+            retried=1;raw_len=0;result=ytdlp_search(query,proxy,cookies,raw,1024*1024+1,&raw_len);
         }
     }else{
-        result=ytdlp_search(query,proxy,raw,1024*1024+1,&raw_len);
+        result=ytdlp_search(query,proxy,cookies,raw,1024*1024+1,&raw_len);
         if(result==2&&backup_on){
-            retried=1;raw_len=0;result=ytdlp_search(query,NULL,raw,1024*1024+1,&raw_len);direct=!result;
+            retried=1;raw_len=0;result=ytdlp_search(query,NULL,cookies,raw,1024*1024+1,&raw_len);direct=!result;
         }
     }
     if(backup_on)remember_route(direct_first,direct);
@@ -380,7 +429,7 @@ static void youtube_search_response(Conn c,const char *query,const struct Proxy 
     if(headers(c,200,"OK","application/x-ndjson; charset=utf-8",(int)used,NULL,direct))send_all(c,safe,(int)used);
     free(safe);
 }
-static void youtube_audio_response(Conn c,const char *watch_url,const struct Proxy *proxy,int backup){
+static void youtube_audio_response(Conn c,const char *watch_url,const struct Proxy *proxy,int backup,const char *cookies){
     char *stream=malloc(URL_CAP+1);if(!stream){message(c,507,"Temp File Error","Not enough memory to resolve the YouTube audio.");return;}
     const int proxied=proxy&&proxy->url;
     /* Backup route: with the option on, a failed proxy request runs again
@@ -398,7 +447,7 @@ static void youtube_audio_response(Conn c,const char *watch_url,const struct Pro
     for(int attempt=0;attempt<count;attempt++){
         const struct Proxy *p=order[attempt]?proxy:NULL;
         size_t length=0;stream[0]=0;
-        result=ytdlp_resolve(watch_url,p,stream,URL_CAP+1,&length);
+        result=ytdlp_resolve(watch_url,p,cookies,stream,URL_CAP+1,&length);
         if(result){
             if(result==2&&attempt+1<count)continue;
             break;
@@ -465,12 +514,40 @@ static void serve(Conn c){
         message(c,400,"Bad Request","A fixed request length is required.");return;
     }
     for(char *p=length;*p;p++)if(!isdigit((unsigned char)*p)){message(c,400,"Bad Request","Invalid request length.");return;}
-    if(strlen(length)>5||atoi(length)>URL_CAP){message(c,413,"Too Large","The download URL is too long.");return;}
-    const int expects=atoi(length);char url[URL_CAP+1];int have=used-header_end;if(have>expects)have=expects;
+    const int cookies_action=!strcmp(path,"/api/cookies");
+    const int body_limit=cookies_action?COOKIES_LIMIT:URL_CAP;
+    if(strlen(length)>7||strtoul(length,NULL,10)>(unsigned long)body_limit){
+        message(c,413,"Too Large",cookies_action?"The cookies file is too large. Use a file up to 256 KiB.":"The download URL is too long.");return;
+    }
+    const int expects=atoi(length);
+    if(cookies_action){
+        char *body=malloc((size_t)expects+1);
+        if(!body){message(c,507,"Temp File Error","Not enough memory to store the cookies file.");return;}
+        int have=used-header_end;if(have>expects)have=expects;
+        memcpy(body,data+header_end,(size_t)have);
+        while(have<expects){int got=recv(c,body+have,expects-have,0);if(got<=0){free(body);return;}have+=got;}
+        body[expects]=0;
+        if(expects&&memchr(body,0,(size_t)expects)){
+            free(body);message(c,400,"Bad Request","The cookies file must be plain text.");return;
+        }
+        if(!expects){
+            forget_cookies();free(body);
+            message(c,200,"OK","Cookies removed.");return;
+        }
+        if(!cookies_format_ok(body,(size_t)expects)){
+            free(body);message(c,400,"Bad Request","The cookies file is not in Netscape cookies.txt format. Export cookies from your browser as a cookies.txt file.");return;
+        }
+        if(!store_cookies(body,(size_t)expects)){
+            free(body);message(c,507,"Temp File Error","The cookies file could not be saved in a temporary file.");return;
+        }
+        free(body);
+        message(c,200,"OK","Cookies file loaded. Trackport uses it for YouTube requests in this session.");return;
+    }
+    char url[URL_CAP+1];int have=used-header_end;if(have>expects)have=expects;
     memcpy(url,data+header_end,have);
     while(have<expects){int got=recv(c,url+have,expects-have,0);if(got<=0)return;have+=got;}url[expects]=0;
     if(memchr(url,0,expects)){message(c,400,"Bad Request","Invalid URL.");return;}
-    if(!strcmp(path,"/api/quit")){message(c,200,"OK","Session ended.");ADD(&stopping,1);return;}
+    if(!strcmp(path,"/api/quit")){forget_cookies();message(c,200,"OK","Session ended.");ADD(&stopping,1);return;}
     const int catalog=!strcmp(path,"/api/catalog");
     const int test=!strcmp(path,"/api/proxy-test");
     const int youtube_search=!strcmp(path,"/api/youtube-search");
@@ -484,14 +561,32 @@ static void serve(Conn c){
     if(backupResult<0||(backupResult&&strcmp(backupHeader,"direct"))){
         message(c,400,"Bad Request","Invalid backup route setting.");return;}
     const int backup=backupResult==1;
-    if(youtube_search){youtube_search_response(c,url,&proxy,backup);return;}
+    char cookieHeader[8];int cookieResult=header_value(lines,"X-Trackport-Cookies",cookieHeader,sizeof(cookieHeader));
+    if(cookieResult<0||(cookieResult==1&&strcmp(cookieHeader,"on"))){
+        message(c,400,"Bad Request","Invalid cookies setting.");return;}
+    const int cookies_on=cookieResult==1;
+    if(youtube_search){
+        char cookieFile[1024];const char *cookie=NULL;
+        if(cookies_on){
+            if(!current_cookie_file(cookieFile,sizeof(cookieFile))){message(c,400,"Cookies Not Loaded","The cookies file is not loaded. Choose the cookies file again.");return;}
+            cookie=cookieFile;
+        }
+        youtube_search_response(c,url,&proxy,backup,cookie);return;
+    }
     if(test){
         if(!proxy.url){message(c,400,"Bad Request","Enable the proxy first.");return;}
         if(!valid_url(url,0)){message(c,400,"Bad Request","Enter a valid HTTPS test URL.");return;}
         proxy_test_response(c,url,&proxy);
         return;
     }
-    if(!catalog&&youtube_video_url(url)){youtube_audio_response(c,url,&proxy,backup);return;}
+    if(!catalog&&youtube_video_url(url)){
+        char cookieFile[1024];const char *cookie=NULL;
+        if(cookies_on){
+            if(!current_cookie_file(cookieFile,sizeof(cookieFile))){message(c,400,"Cookies Not Loaded","The cookies file is not loaded. Choose the cookies file again.");return;}
+            cookie=cookieFile;
+        }
+        youtube_audio_response(c,url,&proxy,backup,cookie);return;
+    }
     if(!valid_url(url,catalog)){message(c,400,"Bad Request","Enter a valid direct HTTPS download URL, or use the Track link tab.");return;}
     file_response(c,url,catalog,&proxy,backup);
 }
@@ -525,5 +620,5 @@ int main(int argc,char **argv){
         if(ADD(&workers,1)>=16){ADD(&workers,-1);close_conn(c);continue;}
         if(!start_worker(c,handle)){ADD(&workers,-1);close_conn(c);}
     }
-    close_conn(s);return 0;
+    close_conn(s);cookie_file_discard();return 0;
 }

@@ -8,9 +8,16 @@ const assert = require("node:assert/strict"),
 
 function createProxy(android, initial = {}) {
   const values = {...initial},
+    fetches = [],
     sandbox = {
       window: android ? {TrackportAndroid: {}} : {},
       URL,
+      Transfer: {
+        async webFetch(path, body, signal) {
+          fetches.push({path, body, signal});
+          return {ok: true};
+        }
+      },
       localStorage: {
         getItem(key) {
           return Object.hasOwn(values, key) ? values[key] : null;
@@ -21,7 +28,7 @@ function createProxy(android, initial = {}) {
       }
     };
   vm.runInNewContext(source, sandbox, {filename: sourcePath});
-  return {proxy: sandbox.testProxy, values};
+  return {proxy: sandbox.testProxy, values, fetches};
 }
 
 const {proxy, values} = createProxy(true);
@@ -87,4 +94,37 @@ assert.equal(withBackup.values.proxyBackup, "0");
 assert.equal(Object.hasOwn(withBackup.proxy.headers(), "X-Trackport-Backup-Route"), false);
 const desktopBackup = createProxy(false, { proxyBackup: "1" }).proxy;
 assert.equal(Object.hasOwn(desktopBackup.headers(), "X-Trackport-Backup-Route"), false);
-console.log("Android local proxy policy tests passed.");
+/* Cookies: off by default, memory-only, optional header when loaded. */
+(async () => {
+  const off = createProxy(true);
+  assert.equal(off.proxy.cookies.on, false);
+  assert.equal(off.proxy.cookies.name, "");
+  assert.equal(Object.hasOwn(off.proxy.headers(), "X-Trackport-Cookies"), false);
+  const cookies = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tabc\n";
+  await off.proxy.setCookies("cookies.txt", cookies, null);
+  assert.equal(off.proxy.cookies.on, true);
+  assert.equal(off.proxy.cookies.name, "cookies.txt");
+  assert.equal(off.fetches.length, 1);
+  assert.equal(off.fetches[0].path, "/api/cookies");
+  assert.equal(off.fetches[0].body, cookies);
+  assert.equal(off.proxy.headers()["X-Trackport-Cookies"], "on");
+  assert.equal(Object.keys(off.values).length, 0);
+  await off.proxy.clearCookies();
+  assert.equal(off.fetches[1].path, "/api/cookies");
+  assert.equal(off.fetches[1].body, "");
+  assert.equal(off.proxy.cookies.on, false);
+  assert.equal(Object.hasOwn(off.proxy.headers(), "X-Trackport-Cookies"), false);
+  await assert.rejects(() => off.proxy.setCookies("empty.txt", ""), /empty/);
+  await assert.rejects(() => off.proxy.setCookies("big.txt", "a".repeat(256 * 1024 + 1)), /256 KiB/);
+  assert.equal(off.proxy.cookies.on, false);
+  assert.equal(off.fetches.length, 2);
+  /* Desktop: cookies work without a proxy. */
+  const desktopCookies = createProxy(false);
+  await desktopCookies.proxy.setCookies("cookies.txt", cookies);
+  assert.equal(desktopCookies.proxy.headers()["X-Trackport-Cookies"], "on");
+  assert.equal(Object.hasOwn(desktopCookies.proxy.headers(), "X-Proxy-Enabled"), false);
+  console.log("Android local proxy policy tests passed.");
+})().catch(error => {
+  console.error(error);
+  process.exit(1);
+});

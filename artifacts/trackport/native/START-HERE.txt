@@ -90,6 +90,15 @@ again. A change to the proxy URL, credentials, or on/off switch clears the
 route memory, so the proxy is tried first again. The proxy test and Tor check
 never use the backup route.
 
+Proxy also has an optional YouTube cookies file (off by default). Choose
+cookies file loads a Netscape cookies.txt file exported from your browser if
+YouTube refuses requests with a sign-in or bot check. Trackport keeps the
+cookies only for this session and deletes them when you choose Remove cookies,
+end the session, or close Trackport. Cookies are used only for YouTube requests
+through yt-dlp, over the active proxy or backup route; the proxy test and Tor
+check never use them. Cookies are sign-in data: keep the file private, and
+export a new file if YouTube refuses again.
+
 Contents
 
 Trackport.exe           Ready-to-run Windows x64 application

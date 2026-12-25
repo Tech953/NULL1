@@ -39,15 +39,23 @@ struct Proxy { const char *url, *user, *pass; };
    bytes are curl's HTTP status trailer and are excluded from served audio. */
 int fetch_file(Conn client, const char *url, int limit, int catalog,
                const struct Proxy *proxy, FILE **out, int *length, int *http);
+/* Session cookies for yt-dlp. cookie_file_store writes validated cookie
+   text to a private temporary file and copies its path. On Windows the file
+   is deleted when it is replaced, when cookie_file_discard runs, or when the
+   process exits. Both functions return 0 on success. */
+int cookie_file_store(const char *data, size_t length, char *path, size_t cap);
+void cookie_file_discard(void);
 /* yt-dlp is an optional PATH dependency used only for YouTube alternatives.
    Results are captured in caller-provided buffers and never served as stream
-   URLs to the browser. Return 0 on success, 1 if missing, 2 on tool/network
-   failure, 3 on output overflow, or 4 on temporary-file failure. Resolution
-   tries the last working player client first, then the other clients among
-   android, ios, tv and web_safari, and stops at once on a proxy or network
-   failure. */
+   URLs to the browser. cookies is the session cookies file path, or NULL.
+   Return 0 on success, 1 if missing, 2 on tool/network failure, 3 on output
+   overflow, or 4 on temporary-file failure. Resolution tries the last working
+   player client first, then the other clients among android, ios, tv and
+   web_safari, and stops at once on a proxy or network failure. */
 int ytdlp_search(const char *query, const struct Proxy *proxy,
-                 char *output, size_t capacity, size_t *length);
+                 const char *cookies, char *output, size_t capacity,
+                 size_t *length);
 int ytdlp_resolve(const char *watch_url, const struct Proxy *proxy,
-                  char *output, size_t capacity, size_t *length);
+                  const char *cookies, char *output, size_t capacity,
+                  size_t *length);
 #endif

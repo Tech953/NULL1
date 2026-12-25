@@ -824,6 +824,145 @@ class TrackportServerTests(unittest.TestCase):
         rows = [json.loads(line) for line in result.decode().splitlines()]
         self.assertEqual(rows[0]["id"], "abcdefghijk")
 
+    COOKIES_TEXT = (
+        "# Netscape HTTP Cookie File\n"
+        ".youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tabc123\n"
+    )
+
+    def test_cookies_header_and_format_are_validated(self):
+        self.assertFalse(server.parse_cookies(email.message.Message()))
+        headers = email.message.Message()
+        headers.add_header("X-Trackport-Cookies", "on")
+        self.assertTrue(server.parse_cookies(headers))
+        bad = email.message.Message()
+        bad.add_header("X-Trackport-Cookies", "yes")
+        with self.assertRaises(server.RequestProblem) as error:
+            server.parse_cookies(bad)
+        self.assertEqual(error.exception.status, 400)
+
+        self.assertTrue(server._cookies_format_ok(self.COOKIES_TEXT.encode()))
+        self.assertTrue(
+            server._cookies_format_ok(
+                b"#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tabc\n"
+            )
+        )
+        for value in (
+            b"",
+            b'{"cookies": []}',
+            b"# only a comment\n",
+            b"example.com\tTRUE\t/\tTRUE\t2000000000\tSID\n",
+            b"example.com\tTRUE\t/\tTRUE\t2000000000\tSID\tabc\x00\n",
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(server._cookies_format_ok(value))
+
+    def test_cookies_file_upload_use_clear_and_reject_bad_files(self):
+        seen = []
+
+        class FakeYDL:
+            def __init__(self, options):
+                self.options = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                path = self.options.get("cookiefile")
+                content = (
+                    Path(path).read_text(encoding="utf-8")
+                    if path and Path(path).is_file()
+                    else None
+                )
+                seen.append((path, content))
+                return {"entries": [{"id": "abcdefghijk", "title": "Song"}]}
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = FakeYDL
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as cache:
+            web_root = Path(root)
+            (web_root / "index.html").write_text("<!doctype html><title>Trackport</title>")
+            port = server.start_server(str(web_root), cache)
+
+            def post(path, body, cookies_on=False):
+                headers = {
+                    "Origin": f"http://127.0.0.1:{port}",
+                    "X-Trackport": "1",
+                    "Content-Type": "text/plain",
+                }
+                if cookies_on:
+                    headers["X-Trackport-Cookies"] = "on"
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=body,
+                    method="POST",
+                    headers=headers,
+                )
+                try:
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        return response.status, response.read()
+                except urllib.error.HTTPError as error:
+                    return error.code, error.read()
+
+            try:
+                with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+                    status, text = post("/api/cookies", self.COOKIES_TEXT.encode())
+                    self.assertEqual(status, 200)
+                    self.assertIn(b"Cookies file loaded", text)
+                    files = list(Path(cache).glob("cookies-*.txt"))
+                    self.assertEqual(len(files), 1)
+                    stored = files[0]
+                    self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(
+                        stored.read_text(encoding="utf-8"), self.COOKIES_TEXT
+                    )
+
+                    # Cookies are used only when the request opts in.
+                    status, _ = post("/api/youtube-search", b"song", cookies_on=True)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(seen[-1], (str(stored), self.COOKIES_TEXT))
+                    status, _ = post("/api/youtube-search", b"song")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(seen[-1], (None, None))
+
+                    # A wrong file is rejected and does not replace the cookies.
+                    status, body = post("/api/cookies", b'{"cookies": []}')
+                    self.assertEqual(status, 400)
+                    self.assertIn(b"Netscape cookies.txt", body)
+                    status, _ = post("/api/youtube-search", b"song", cookies_on=True)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(seen[-1], (str(stored), self.COOKIES_TEXT))
+
+                    # An oversized file is rejected.
+                    status, body = post(
+                        "/api/cookies", b"a" * (server.COOKIES_LIMIT + 1)
+                    )
+                    self.assertEqual(status, 413)
+                    self.assertIn(b"256 KiB", body)
+
+                    # Remove cookies: the file is deleted and opt-in fails closed.
+                    status, body = post("/api/cookies", b"")
+                    self.assertEqual(status, 200)
+                    self.assertIn(b"Cookies removed", body)
+                    self.assertFalse(stored.exists())
+                    status, body = post(
+                        "/api/youtube-search", b"song", cookies_on=True
+                    )
+                    self.assertEqual(status, 400)
+                    self.assertIn(b"not loaded", body)
+
+                    # End session removes a stored cookies file too.
+                    status, _ = post("/api/cookies", self.COOKIES_TEXT.encode())
+                    self.assertEqual(status, 200)
+                    stored = next(Path(cache).glob("cookies-*.txt"))
+                    status, _ = post("/api/quit", b"")
+                    self.assertEqual(status, 200)
+                    self.assertFalse(stored.exists())
+            finally:
+                server.stop_server()
+
     def test_loopback_server_sets_csp_and_rejects_wrong_host(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as cache:
             web_root = Path(root)

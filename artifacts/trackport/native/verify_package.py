@@ -20,6 +20,9 @@ EXE_MARKERS = (
     b"X-Trackport-Backup-Route",
     b"X-Trackport-Route",
     b"youtube:player_client",
+    b"/api/cookies",
+    b"X-Trackport-Cookies",
+    b"Netscape cookies.txt",
 )
 SOURCE_MARKERS = {
     "source/src/server.c": (
@@ -28,10 +31,15 @@ SOURCE_MARKERS = {
         b"X-Proxy-Enabled",
         b"X-Trackport-Backup-Route",
         b"youtube:player_client",
+        b"/api/cookies",
+        b"X-Trackport-Cookies",
+        b"cookie_file_store",
     ),
     "source/src/platform.c": (
         b"youtube:player_client=%s",
         b"web_safari",
+        b"cookie_file_store",
+        b"--cookies",
     ),
     "source/app/proxy.js": (
         b"proxyEnabled",
@@ -40,6 +48,8 @@ SOURCE_MARKERS = {
         b"proxyPassword",
         b"localProxyBlockedDomains",
         b"proxyBackup",
+        b"X-Trackport-Cookies",
+        b"/api/cookies",
     ),
 }
 

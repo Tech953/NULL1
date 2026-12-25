@@ -276,7 +276,7 @@ static int run_ytdlp(char **args,const struct Proxy *proxy,char *output,size_t c
     fclose(err);return reason;
 }
 
-int ytdlp_search(const char *query,const struct Proxy *proxy,char *output,size_t capacity,size_t *length) {
+int ytdlp_search(const char *query,const struct Proxy *proxy,const char *cookies,char *output,size_t capacity,size_t *length) {
     char search[1024],proxy_url[2048];
     if(!query||strlen(query)>700||!proxy_for_ytdlp(proxy,proxy_url,sizeof(proxy_url)))return 2;
     if(snprintf(search,sizeof(search),"ytsearch5:%s",query)>=(int)sizeof(search))return 2;
@@ -286,12 +286,13 @@ int ytdlp_search(const char *query,const struct Proxy *proxy,char *output,size_t
     args[i++]="--playlist-end";args[i++]="5";args[i++]="--socket-timeout";args[i++]="15";
     args[i++]="--retries";args[i++]="1";args[i++]="--extractor-retries";args[i++]="1";
     if(proxy&&proxy->url&&*proxy->url){args[i++]="--proxy";args[i++]=proxy_url;}
+    if(cookies&&*cookies){args[i++]="--cookies";args[i++]=(char *)cookies;}
     args[i++]="--";args[i++]=search;args[i]=NULL;
     char errors[2048];errors[0]=0;
     return run_ytdlp(args,proxy,output,capacity,length,1,errors,sizeof(errors));
 }
 
-int ytdlp_resolve(const char *watch_url,const struct Proxy *proxy,char *output,size_t capacity,size_t *length) {
+int ytdlp_resolve(const char *watch_url,const struct Proxy *proxy,const char *cookies,char *output,size_t capacity,size_t *length) {
     static const char *clients[]={"android","ios","tv","web_safari"};
     /* Remember the client that last resolved a stream, so later tracks start
        with it instead of repeating failed clients. A torn read of hint only
@@ -323,6 +324,7 @@ int ytdlp_resolve(const char *watch_url,const struct Proxy *proxy,char *output,s
         args[i++]="--extractor-retries";args[i++]="1";args[i++]="--extractor-args";
         args[i++]=client_arg;
         if(proxy&&proxy->url&&*proxy->url){args[i++]="--proxy";args[i++]=proxy_url;}
+        if(cookies&&*cookies){args[i++]="--cookies";args[i++]=(char *)cookies;}
         args[i++]="--";args[i++]=(char *)watch_url;args[i]=NULL;
         char errors[2048];errors[0]=0;
         result=run_ytdlp(args,proxy,output,capacity,length,0,errors,sizeof(errors));
@@ -457,3 +459,61 @@ int fetch_file(Conn client,const char *url,int limit,int catalog,const struct Pr
     }
     fclose(f);return reason;
 }
+
+#ifdef _WIN32
+/* The cookie file stays open with FILE_SHARE_READ so yt-dlp can read it, and
+   DELETE_ON_CLOSE removes it when the handle closes: on replace, clear, or
+   process exit. */
+static HANDLE cookie_handle=INVALID_HANDLE_VALUE;
+int cookie_file_store(const char *data,size_t length,char *path,size_t cap) {
+    if(!path||!cap)return 1;
+    path[0]=0;
+    cookie_file_discard();
+    wchar_t dir[MAX_PATH+1],temp[MAX_PATH+1];
+    DWORD n=GetTempPathW(MAX_PATH,dir);
+    if(!n||n>=MAX_PATH||!GetTempFileNameW(dir,L"Tpc",0,temp))return 1;
+    HANDLE h=CreateFileW(temp,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,NULL,
+        OPEN_EXISTING,FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,NULL);
+    if(h==INVALID_HANDLE_VALUE){DeleteFileW(temp);return 1;}
+    DWORD written=0;
+    if(length&&(!WriteFile(h,data,(DWORD)length,&written,NULL)||written!=(DWORD)length)){
+        CloseHandle(h);return 1;
+    }
+    if(WideCharToMultiByte(CP_UTF8,0,temp,-1,path,(int)cap,NULL,NULL)<=0){
+        CloseHandle(h);return 1;
+    }
+    cookie_handle=h;
+    return 0;
+}
+void cookie_file_discard(void) {
+    if(cookie_handle!=INVALID_HANDLE_VALUE){
+        CloseHandle(cookie_handle);
+        cookie_handle=INVALID_HANDLE_VALUE;
+    }
+}
+#else
+static char cookie_store_path[1024];
+int cookie_file_store(const char *data,size_t length,char *path,size_t cap) {
+    if(!path||!cap)return 1;
+    path[0]=0;
+    cookie_file_discard();
+    const char *dir=getenv("TMPDIR");
+    if(!dir||!*dir)dir="/tmp";
+    if(snprintf(path,cap,"%s/tpcookies-XXXXXX",dir)>=(int)cap){path[0]=0;return 1;}
+    int fd=mkstemp(path);
+    if(fd<0){path[0]=0;return 1;}
+    fchmod(fd,0600);
+    size_t done=0;
+    while(done<length){
+        ssize_t written=write(fd,data+done,length-done);
+        if(written<=0)break;
+        done+=(size_t)written;
+    }
+    if(close(fd)!=0||done!=length){unlink(path);path[0]=0;return 1;}
+    snprintf(cookie_store_path,sizeof(cookie_store_path),"%s",path);
+    return 0;
+}
+void cookie_file_discard(void) {
+    if(cookie_store_path[0]){unlink(cookie_store_path);cookie_store_path[0]=0;}
+}
+#endif

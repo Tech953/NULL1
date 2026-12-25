@@ -8,6 +8,7 @@
     "proxyUrl",
     "proxyUsername",
     "proxyPassword",
+    "proxyBackup",
     "localProxyCategories",
     "localProxyBlockedDomains"
   ]);

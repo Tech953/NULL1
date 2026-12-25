@@ -12,6 +12,9 @@ MARKERS = (
     b"X-Trackport-Backup-Route",
     b"X-Trackport-Route",
     b"youtube:player_client",
+    b"/api/cookies",
+    b"X-Trackport-Cookies",
+    b"Netscape cookies.txt",
 )
 
 

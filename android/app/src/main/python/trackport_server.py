@@ -16,6 +16,7 @@ AUDIO_LIMIT = 256 * 1024 * 1024
 CATALOG_LIMIT = 1024 * 1024
 EXPORT_LIMIT = 0xFFFFFFFF
 URL_LIMIT = 12_288
+COOKIES_LIMIT = 256 * 1024
 YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 LOCAL_FILTER_CATEGORIES = frozenset({"catalog", "youtube", "audio"})
 DOMAIN_NAME = re.compile(
@@ -236,6 +237,82 @@ def parse_backup_route(headers) -> bool:
     return True
 
 
+def parse_cookies(headers) -> bool:
+    """YouTube cookies are off unless the page sends the exact opt-in value."""
+    value = _single_header(headers, "X-Trackport-Cookies")
+    if value is None:
+        return False
+    if value != "on":
+        raise RequestProblem(400, "Bad Request", "Invalid cookies setting.")
+    return True
+
+
+def _cookies_format_ok(data: bytes) -> bool:
+    """Netscape cookies.txt: every cookie line has seven tab-separated fields."""
+    if not data or b"\0" in data:
+        return False
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    cookies = 0
+    for line in text.splitlines():
+        if not line or (line.startswith("#") and not line.startswith("#HttpOnly_")):
+            continue
+        if len(line.split("\t")) != 7:
+            return False
+        cookies += 1
+    return cookies > 0
+
+
+# The cookies file is sign-in data. It lives only for this server session, in
+# the app-private cache directory, with owner-only permissions.
+_cookies_lock = threading.Lock()
+_cookies_path: Path | None = None
+
+
+def _store_cookies(data: bytes, cache_dir: Path) -> None:
+    global _cookies_path
+    fd, path_string = tempfile.mkstemp(prefix="cookies-", suffix=".txt", dir=cache_dir)
+    path = Path(path_string)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+        os.chmod(path, 0o600)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    with _cookies_lock:
+        old = _cookies_path
+        _cookies_path = path
+    if old is not None:
+        old.unlink(missing_ok=True)
+
+
+def _clear_cookies() -> None:
+    global _cookies_path
+    with _cookies_lock:
+        old = _cookies_path
+        _cookies_path = None
+    if old is not None:
+        old.unlink(missing_ok=True)
+
+
+def _cookies_file(cookies_on: bool) -> Path | None:
+    """Returns the stored cookies file only when the page opted in."""
+    if not cookies_on:
+        return None
+    with _cookies_lock:
+        path = _cookies_path
+    if path is None or not path.is_file():
+        raise RequestProblem(
+            400,
+            "Cookies Not Loaded",
+            "The cookies file is not loaded. Choose the cookies file again.",
+        )
+    return path
+
+
 # After the backup route works directly, the next few requests try the direct
 # route first before they check the proxy again. This memory lasts for the
 # current server session and is never used when the backup route is off.
@@ -290,6 +367,7 @@ def _reset_contingency_memory() -> None:
         _route_proxy_known = False
     with _youtube_client_lock:
         _youtube_client_hint = None
+    _clear_cookies()
 
 
 def _run_with_backup(proxy, backup, action):
@@ -637,7 +715,9 @@ def _network_failure(detail: str) -> bool:
 
 
 def _yt_dlp_options(
-    proxy: dict[str, str] | None, client: str = "android"
+    proxy: dict[str, str] | None,
+    client: str = "android",
+    cookies: Path | None = None,
 ) -> dict:
     options = {
         "quiet": True,
@@ -651,6 +731,8 @@ def _yt_dlp_options(
     }
     if proxy:
         options["proxy"] = proxy["request_url"]
+    if cookies is not None:
+        options["cookiefile"] = str(cookies)
     return options
 
 
@@ -672,6 +754,7 @@ def search_youtube(
     query: str,
     proxy: dict[str, str] | None,
     local_filters: dict[str, set[str]] | None = None,
+    cookies: Path | None = None,
 ) -> bytes:
     if not query or len(query) > 700 or any(ord(char) < 32 or ord(char) == 127 for char in query):
         raise RequestProblem(
@@ -688,7 +771,7 @@ def search_youtube(
     try:
         from yt_dlp import YoutubeDL
 
-        options = _yt_dlp_options(proxy)
+        options = _yt_dlp_options(proxy, cookies=cookies)
         options.update({"extract_flat": True, "playlistend": 5})
         with YoutubeDL(options) as ytdlp:
             result = ytdlp.extract_info("ytsearch5:" + query, download=False)
@@ -840,12 +923,12 @@ def _apple_playlist(page: bytes) -> dict:
     return {"name": name or "Apple Music playlist", "tracks": tracks, "total": total}
 
 
-def _youtube_playlist(playlist_id: str, proxy, filters) -> dict:
+def _youtube_playlist(playlist_id: str, proxy, filters, cookies=None) -> dict:
     _require_youtube_domains_allowed(filters)
     try:
         from yt_dlp import YoutubeDL
 
-        options = _yt_dlp_options(proxy)
+        options = _yt_dlp_options(proxy, cookies=cookies)
         options.update(
             {"extract_flat": True, "noplaylist": False, "playlistend": PLAYLIST_MAX_TRACKS}
         )
@@ -894,6 +977,7 @@ def read_playlist_link(
     proxy: dict[str, str] | None,
     cache_dir: Path,
     local_filters: dict[str, set[str]] | None = None,
+    cookies_on: bool = False,
 ) -> bytes:
     """Reads track details (never audio) from a public playlist link. The
     request runs here, through the configured proxy, never in the page."""
@@ -906,7 +990,7 @@ def read_playlist_link(
         _require_domain_allowed(proxy["url"], filters)
     if provider == "youtube":
         _require_category(filters, "youtube")
-        result = _youtube_playlist(ident, proxy, filters)
+        result = _youtube_playlist(ident, proxy, filters, _cookies_file(cookies_on))
         label = "YouTube playlist link"
     else:
         _require_category(filters, "catalog")
@@ -964,6 +1048,7 @@ def resolve_youtube(
     value: str,
     proxy: dict[str, str] | None,
     local_filters: dict[str, set[str]] | None = None,
+    cookies: Path | None = None,
 ) -> tuple[str, dict[str, str]]:
     if not youtube_video_id(value):
         raise RequestProblem(400, "Bad Request", "Choose a valid YouTube match.")
@@ -988,7 +1073,7 @@ def resolve_youtube(
     detail = ""
     for client in _youtube_client_order():
         try:
-            with YoutubeDL(_yt_dlp_options(proxy, client)) as ytdlp:
+            with YoutubeDL(_yt_dlp_options(proxy, client, cookies)) as ytdlp:
                 info = ytdlp.extract_info(value, download=False)
             _remember_youtube_client(client)
             failed = False
@@ -1002,12 +1087,19 @@ def resolve_youtube(
             phrase in detail
             for phrase in ("not a bot", "sign in", "please sign in", "login required")
         )
+        cookie_hint = ""
+        if bot_check:
+            cookie_hint = (
+                " The cookies file may be expired. Export a new cookies.txt file and retry."
+                if cookies
+                else " You can also load a cookies file from your browser in Output settings."
+            )
         if _uses_orbot_default_proxy(proxy):
             if bot_check:
                 message = (
                     "YouTube refused this request through Orbot/Tor with a sign-in or bot "
                     "check. Request a new Tor circuit in Orbot, or turn the proxy off and "
-                    "retry."
+                    "retry." + cookie_hint
                 )
             else:
                 message = (
@@ -1020,6 +1112,7 @@ def resolve_youtube(
                 message = (
                     "YouTube refused this request through the configured proxy with a "
                     "sign-in or bot check. Check the proxy or turn it off, then retry."
+                    + cookie_hint
                 )
             else:
                 message = (
@@ -1028,7 +1121,7 @@ def resolve_youtube(
         elif bot_check:
             message = (
                 "YouTube refused this request with a sign-in or bot check. "
-                "Retry later or choose another result."
+                "Retry later or choose another result." + cookie_hint
             )
         else:
             message = "yt-dlp could not resolve this YouTube match. Choose another result or retry."
@@ -1137,7 +1230,9 @@ def _make_handler(web_root: Path, cache_dir: Path):
             except RequestProblem as problem:
                 self._message(problem.status, problem.reason, problem.message)
 
-        def _read_body(self, maximum: int) -> bytes:
+        def _read_body(
+            self, maximum: int, too_large: str = "The request exceeds its size limit."
+        ) -> bytes:
             if _single_header(self.headers, "Transfer-Encoding") is not None:
                 raise RequestProblem(
                     400, "Bad Request", "A fixed request length is required."
@@ -1151,9 +1246,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                 raise RequestProblem(413, "Too Large", "The request is too large.")
             length = int(length_text)
             if length > maximum:
-                raise RequestProblem(
-                    413, "Too Large", "The request exceeds its size limit."
-                )
+                raise RequestProblem(413, "Too Large", too_large)
             body = self.rfile.read(length)
             if len(body) != length:
                 raise RequestProblem(
@@ -1174,6 +1267,29 @@ def _make_handler(web_root: Path, cache_dir: Path):
                     "Open the app in its original local tab.",
                 )
 
+        def _cookies(self) -> None:
+            body = self._read_body(
+                COOKIES_LIMIT,
+                "The cookies file is too large. Use a file up to 256 KiB.",
+            )
+            if not body:
+                _clear_cookies()
+                self._message(200, "OK", "Cookies removed.")
+                return
+            if not _cookies_format_ok(body):
+                raise RequestProblem(
+                    400,
+                    "Bad Request",
+                    "The cookies file is not in Netscape cookies.txt format. "
+                    "Export cookies from your browser as a cookies.txt file.",
+                )
+            _store_cookies(body, cache_dir)
+            self._message(
+                200,
+                "OK",
+                "Cookies file loaded. Trackport uses it for YouTube requests in this session.",
+            )
+
         def do_POST(self) -> None:
             try:
                 self._check_host()
@@ -1181,11 +1297,15 @@ def _make_handler(web_root: Path, cache_dir: Path):
                 if self.path == "/api/export":
                     self._export()
                     return
+                if self.path == "/api/cookies":
+                    self._cookies()
+                    return
                 body = self._read_body(URL_LIMIT)
                 if b"\0" in body:
                     raise RequestProblem(400, "Bad Request", "Invalid URL.")
                 value = body.decode("utf-8", errors="strict")
                 if self.path == "/api/quit":
+                    _clear_cookies()
                     self._message(200, "OK", "Session ended.")
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                     return
@@ -1201,15 +1321,17 @@ def _make_handler(web_root: Path, cache_dir: Path):
                 proxy = parse_proxy(self.headers)
                 backup = parse_backup_route(self.headers)
                 local_filters = parse_local_filters(self.headers)
+                cookies_on = parse_cookies(self.headers)
                 _note_proxy_settings(proxy)
                 if proxy:
                     _require_domain_allowed(proxy["url"], local_filters)
 
                 if self.path == "/api/youtube-search":
+                    cookies = _cookies_file(cookies_on)
                     result, direct = _run_with_backup(
                         proxy,
                         backup,
-                        lambda p: search_youtube(value, p, local_filters),
+                        lambda p: search_youtube(value, p, local_filters, cookies),
                     )
                     self._respond(
                         200,
@@ -1252,7 +1374,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         proxy,
                         backup,
                         lambda p: read_playlist_link(
-                            value, p, cache_dir, local_filters
+                            value, p, cache_dir, local_filters, cookies_on
                         ),
                     )
                     self._respond(
@@ -1300,10 +1422,11 @@ def _make_handler(web_root: Path, cache_dir: Path):
 
                 _require_category(local_filters, "audio")
                 if youtube_video_id(value):
+                    cookies = _cookies_file(cookies_on)
 
                     def fetch_audio(p):
                         stream_url, stream_headers = resolve_youtube(
-                            value, p, local_filters
+                            value, p, local_filters, cookies
                         )
                         path, _ = _fetch_to_file(
                             stream_url,
@@ -1436,3 +1559,4 @@ def stop_server() -> None:
     if server is not None:
         server.shutdown()
         server.server_close()
+    _clear_cookies()

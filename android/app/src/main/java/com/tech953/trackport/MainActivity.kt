@@ -98,9 +98,17 @@ class MainActivity : Activity() {
                 pendingFileChooser = callback
                 val allowMultiple =
                     params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                val mimeTypes = chooserMimeTypes(params?.acceptTypes)
                 val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "audio/*"
+                    if (mimeTypes.size == 1) {
+                        type = mimeTypes[0]
+                    } else {
+                        type = "*/*"
+                        if (mimeTypes.isNotEmpty()) {
+                            putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes.toTypedArray())
+                        }
+                    }
                     putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
                 }
                 return try {
@@ -375,6 +383,37 @@ class MainActivity : Activity() {
                 .take(120)
                 .ifBlank { "Trackport-export" }
             mainHandler.post { beginExport(file, safeName) }
+        }
+    }
+
+    private fun chooserMimeTypes(values: Array<out String>?): List<String> {
+        val types = values.orEmpty().mapNotNull { chooserMimeType(it) }.distinct()
+        val wildcards = types.filter { it.endsWith("/*") }
+        val exact = types.filter { !it.endsWith("/*") }
+            .filter { entry -> wildcards.none { wildcard -> entry.startsWith(wildcard.removeSuffix("*")) } }
+        return exact + wildcards
+    }
+
+    /* Maps an accept attribute entry to a MIME type. Accept entries can be
+       MIME types (audio/*, text/plain) or file extensions (.txt, .csv). */
+    private fun chooserMimeType(value: String): String? {
+        val entry = value.trim().lowercase()
+        if (entry.isEmpty()) return null
+        if (entry.contains("/")) return entry
+        return when (entry) {
+            ".txt" -> "text/plain"
+            ".csv" -> "text/csv"
+            ".xml" -> "application/xml"
+            ".m3u", ".m3u8" -> "audio/x-mpegurl"
+            ".mp3" -> "audio/mpeg"
+            ".wav" -> "audio/wav"
+            ".flac" -> "audio/flac"
+            ".m4a", ".m4p" -> "audio/mp4"
+            ".aac" -> "audio/aac"
+            ".ogg" -> "audio/ogg"
+            ".opus" -> "audio/opus"
+            ".aif", ".aiff" -> "audio/aiff"
+            else -> null
         }
     }
 
