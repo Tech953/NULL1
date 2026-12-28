@@ -90,6 +90,12 @@ again. A change to the proxy URL, credentials, or on/off switch clears the
 route memory, so the proxy is tried first again. The proxy test and Tor check
 never use the backup route.
 
+When a track download fails because the connection drops, the server returns
+a server error, or the transfer does not finish, Trackport tries that track
+once more automatically. The queue shows "First try failed. Retrying once..."
+and a successful retry says "Retried once". A user stop, a bad link and other
+client errors are not retried.
+
 An optional second proxy (checkbox, URL, username and password) is off by
 default. When it is on and the first proxy fails, Trackport tries the second
 proxy before the direct backup route and marks the result "Second proxy used".

@@ -56,6 +56,16 @@ SOURCE_MARKERS = {
         b"X-Trackport-Cookies",
         b"/api/cookies",
     ),
+    "source/app/app.js": (
+        b"Retrying once",
+        b"Retried once",
+        b"loadSource(j, signal,",
+    ),
+    "source/app/transfer.js": (
+        b"retryable",
+        b"function once",
+        b"function download",
+    ),
 }
 
 

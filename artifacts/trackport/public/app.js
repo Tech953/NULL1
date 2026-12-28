@@ -830,8 +830,14 @@
   }
   async function render(j, bitrate, signal) {
     j.sourceRoute = "";
+    j.retried = false;
     step(j, j.file ? "Reading file…" : "Downloading full audio…");
-    let buffer = await Transfer.loadSource(j, signal);
+    /* A failed download gets one automatic retry. A user stop, a bad link
+       or a local file error is not retried. */
+    let buffer = await Transfer.loadSource(j, signal, () => {
+      j.retried = true;
+      step(j, "First try failed. Retrying once…");
+    });
     checkSignal(signal);
     const info = AudioFiles.inspect(new Uint8Array(buffer), basename(j)),
       tags = {
@@ -874,6 +880,7 @@
     j.state = "ready";
     if (j.sourceRoute === "direct") note += " · Backup route: direct connection";
     else if (j.sourceRoute === "second") note += " · Second proxy used";
+    if (j.retried) note += " · Retried once";
     j.note = note + " · " + duration(seconds);
     if (j.ref?.duration && Math.abs(seconds - j.ref.duration) > Math.max(5, j.ref.duration * .05)) j
       .note += " · Duration differs from the catalog (" + duration(j.ref.duration) +

@@ -27,33 +27,57 @@ const Transfer = (() => {
     a.click();
     a.remove();
   }
+  /* Errors that may clear on a new try: no connection, server errors and an
+     incomplete transfer. User stops, bad links and other client errors are
+     not retried. */
+  function retryable(err, yes = true) {
+    if (err && typeof err === "object") err.retryable = yes;
+    return err;
+  }
+  async function once(action, signal, onRetry) {
+    try {
+      return await action();
+    } catch (err) {
+      if (signal?.aborted || !err?.retryable) throw err;
+      if (onRetry) onRetry();
+      return await action();
+    }
+  }
   async function webFetch(path, url, signal) {
-    const r = await fetch(path, {
-      method: "POST",
-      headers: {
-        "Content-Type": "text/plain;charset=UTF-8",
-        "X-Trackport": "1",
-        /* Proxy settings for the local server: the server applies them to
-           every curl fetch it performs for this request, so all external
-           traffic (catalog lookups, audio downloads, proxy test) routes
-           through the configured proxy when it is enabled. */
-        ...Proxy.headers()
-      },
-      body: url,
-      signal,
-      cache: "no-store"
-    });
+    let r;
+    try {
+      r = await fetch(path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "text/plain;charset=UTF-8",
+          "X-Trackport": "1",
+          /* Proxy settings for the local server: the server applies them to
+             every curl fetch it performs for this request, so all external
+             traffic (catalog lookups, audio downloads, proxy test) routes
+             through the configured proxy when it is enabled. */
+          ...Proxy.headers()
+        },
+        body: url,
+        signal,
+        cache: "no-store"
+      });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      throw retryable(e instanceof Error ? e :
+        Error("The download could not start. Check your connection and retry."));
+    }
     if (!r.ok) {
-      const t = await r.text();
-      throw Error((t || "Download failed. Check the original link.").slice(0, 220));
+      let t = "";
+      try {
+        t = await r.text();
+      } catch {}
+      throw retryable(
+        Error((t || "Download failed. Check the original link.").slice(0, 220)),
+        r.status >= 500 || r.status === 408 || r.status === 429);
     }
     return r;
   }
-  async function loadSource(j, signal) {
-    if (j.file) {
-      if (j.file.size > cap) throw Error("This file exceeds the 256 MiB import limit.");
-      return j.file.arrayBuffer();
-    }
+  async function download(j, signal) {
     const r = await webFetch("/api/audio", j.url, signal);
     /* Route used when the first proxy failed: "direct" or "second". */
     const route = r.headers.get("X-Trackport-Route");
@@ -62,11 +86,18 @@ const Transfer = (() => {
     try {
       b = await r.arrayBuffer();
     } catch (e) {
-      if (signal.aborted) throw e;
-      throw Error("The full transfer did not finish. Check the download link and retry.");
+      if (signal?.aborted) throw e;
+      throw retryable(Error("The full transfer did not finish. Check the download link and retry."));
     }
     if (b.byteLength > cap) throw Error("This file exceeds the 256 MiB import limit.");
     return b;
+  }
+  async function loadSource(j, signal, onRetry) {
+    if (j.file) {
+      if (j.file.size > cap) throw Error("This file exceeds the 256 MiB import limit.");
+      return j.file.arrayBuffer();
+    }
+    return once(() => download(j, signal), signal, onRetry);
   }
 
   function encode(audio, bitrate, signal, progress) {
@@ -222,6 +253,8 @@ const Transfer = (() => {
     safeName,
     unique,
     save,
+    retryable,
+    once,
     webFetch,
     loadSource,
     encode,

@@ -214,6 +214,9 @@
           <p class="hint">The second proxy is optional and off by default. When it is on and the first proxy fails,
             Trackport tries the second proxy before the direct backup route, and the result shows “Second proxy used”.
             It is used only when the first proxy is on. Test proxy and Check Tor use the first proxy only.</p>
+          <p class="hint">If a track download fails from a dropped connection, a server error or an unfinished
+            transfer, Trackport tries that track once more automatically and shows “First try failed. Retrying once…”.
+            A successful retry says “Retried once”. A user stop, a bad link and other client errors are not retried.</p>
           <p class="hint">The backup route is off by default. When it is on and the proxy fails or YouTube refuses a request,
             Trackport retries that request once without the proxy, and the result shows “Backup route: direct connection”.
             When the proxy download of a YouTube stream fails, Trackport resolves the stream again for the direct try.
@@ -286,7 +289,9 @@
     <p>Output settings has a Proxy section. Enter a proxy URL (http://, https:// or socks5://), an
       optional username and password, then enable it. When enabled, catalog lookups and downloads go
       through the proxy; Test proxy checks the connection and reports how long the test took. When off,
-      Trackport connects directly. Proxy details are stored only in this browser. The Backup route option
+      Trackport connects directly. Proxy details are stored only in this browser. If a track download fails
+      from a dropped connection, a server error or an unfinished transfer, Trackport tries that track once more
+      automatically and marks the row “Retried once”. The Backup route option
       is off by default: when you turn it on, Trackport retries a failed proxy request once without the
       proxy and marks the result “Backup route: direct connection”. The optional Second proxy is also off by
       default: when it is on and the first proxy fails, Trackport tries the second proxy before the direct backup
