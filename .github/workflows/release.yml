@@ -34,6 +34,7 @@ jobs:
           python3 -m unittest discover -s android/tests -v
           node android/tests/test_local_proxy_policy.js
           node android/tests/test_playlist_import.js
+          node android/tests/test_track_retry.js
 
       - name: Run native smoke build
         run: python3 artifacts/trackport/native/smoke_build.py
