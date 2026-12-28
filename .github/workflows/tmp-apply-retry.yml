@@ -15,14 +15,54 @@ jobs:
           ref: main
       - name: Apply patch
         run: |
-          set -euo pipefail
-          curl -sfL "https://tmpfiles.org/dl/1798485396.de71611626aedf4a/w9AGEtKAhhoL/changes.patch.gz" -o /tmp/retry.patch.gz
-          echo "2c23580e3841d5423b65c49cc970ac7f689fb389332e2f3be9309a39b20a534f  /tmp/retry.patch.gz" | sha256sum -c -
-          gzip -dc /tmp/retry.patch.gz > /tmp/retry.patch
-          git apply --check /tmp/retry.patch
-          git apply /tmp/retry.patch
+          set +e -o pipefail
+          exec > >(tee /tmp/apply.log) 2>&1
+          status=0
+          curl -fL "https://tmpfiles.org/dl/1798485396.de71611626aedf4a/w9AGEtKAhhoL/changes.patch.gz" -o /tmp/retry.patch.gz
+          status=$?
+          echo "download_status=$status"
+          ls -l /tmp/retry.patch.gz
+          if [ "$status" = 0 ]; then
+            echo "2c23580e3841d5423b65c49cc970ac7f689fb389332e2f3be9309a39b20a534f  /tmp/retry.patch.gz" | sha256sum -c -
+            status=$?
+            echo "sha_status=$status"
+          fi
+          if [ "$status" = 0 ]; then
+            gzip -dc /tmp/retry.patch.gz > /tmp/retry.patch
+            status=$?
+            echo "gunzip_status=$status"
+          fi
+          if [ "$status" = 0 ]; then
+            git apply --check /tmp/retry.patch
+            status=$?
+            echo "check_status=$status"
+          fi
+          if [ "$status" = 0 ]; then
+            git apply /tmp/retry.patch
+            status=$?
+            echo "apply_status=$status"
+          fi
+          if [ "$status" = 0 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Add automatic one-time retry for failed tracks"
+            status=$?
+            echo "commit_status=$status"
+          fi
+          if [ "$status" = 0 ]; then
+            git push origin HEAD:main
+            status=$?
+            echo "push_status=$status"
+          fi
+          sleep 1
+          exit "$status"
+      - name: Save failure log
+        if: failure()
+        run: |
+          if [ -f /tmp/apply.log ]; then cat /tmp/apply.log > .github/tmp-error.log; else echo "no log" > .github/tmp-error.log; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Add automatic one-time retry for failed tracks"
+          git add .github/tmp-error.log
+          git commit -m "Save temporary track retry helper log"
           git push origin HEAD:main
