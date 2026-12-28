@@ -11,6 +11,8 @@ MARKERS = (
     b"/api/youtube-search",
     b"X-Trackport-Backup-Route",
     b"X-Trackport-Route",
+    b"X-Proxy-Second-Enabled",
+    b"X-Proxy-Second-Url",
     b"youtube:player_client",
     b"/api/cookies",
     b"X-Trackport-Cookies",

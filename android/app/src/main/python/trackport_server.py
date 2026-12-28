@@ -160,13 +160,13 @@ def _valid_proxy_credential(value: str, is_user: bool = False) -> bool:
     )
 
 
-def parse_proxy(headers) -> dict[str, str] | None:
-    enabled = _single_header(headers, "X-Proxy-Enabled")
+def _parse_proxy_headers(headers, prefix: str, message: str) -> dict[str, str] | None:
+    enabled = _single_header(headers, f"X-Proxy-{prefix}Enabled")
     if enabled is None:
         return None
-    url = _single_header(headers, "X-Proxy-Url")
-    user = _single_header(headers, "X-Proxy-User") or ""
-    password = _single_header(headers, "X-Proxy-Pass") or ""
+    url = _single_header(headers, f"X-Proxy-{prefix}Url")
+    user = _single_header(headers, f"X-Proxy-{prefix}User") or ""
+    password = _single_header(headers, f"X-Proxy-{prefix}Pass") or ""
     if (
         enabled != "1"
         or not url
@@ -174,7 +174,7 @@ def parse_proxy(headers) -> dict[str, str] | None:
         or not _valid_proxy_credential(user, is_user=True)
         or not _valid_proxy_credential(password)
     ):
-        raise RequestProblem(400, "Bad Request", "Invalid proxy setting.")
+        raise RequestProblem(400, "Bad Request", message)
 
     parts = urlsplit(url)
     authority = parts.netloc.rstrip("/")
@@ -182,6 +182,17 @@ def parse_proxy(headers) -> dict[str, str] | None:
         auth = quote(user, safe="") + ":" + quote(password, safe="") + "@"
         authority = auth + authority
     return {"url": url, "request_url": f"{parts.scheme}://{authority}"}
+
+
+def parse_proxy(headers) -> dict[str, str] | None:
+    return _parse_proxy_headers(headers, "", "Invalid proxy setting.")
+
+
+def parse_second_proxy(headers) -> dict[str, str] | None:
+    """The optional second proxy is off unless the page sends the opt-in value."""
+    return _parse_proxy_headers(
+        headers, "Second-", "Invalid second proxy setting."
+    )
 
 
 def parse_local_filters(headers) -> dict[str, set[str]]:
@@ -342,14 +353,23 @@ def _remember_route(direct_first: bool, direct: bool) -> None:
             _route_direct_skip = ROUTE_SKIP_LIMIT
 
 
-def _note_proxy_settings(proxy) -> None:
+def _note_proxy_settings(proxy, second=None) -> None:
     """Forget the remembered direct route when the proxy settings change.
 
     Settings arrive on every request as headers. A new URL, new credentials,
-    proxy off, or proxy on again must all try the proxy first.
+    proxy off, proxy on again, or a new second proxy must all try the proxy
+    first.
     """
     global _route_direct_skip, _route_proxy_key, _route_proxy_known
-    key = None if not proxy else (proxy.get("url"), proxy.get("request_url"))
+    key = (
+        None
+        if not proxy
+        else (
+            proxy.get("url"),
+            proxy.get("request_url"),
+            None if not second else (second.get("url"), second.get("request_url")),
+        )
+    )
     with _route_lock:
         if not _route_proxy_known or key != _route_proxy_key:
             _route_proxy_known = True
@@ -370,16 +390,20 @@ def _reset_contingency_memory() -> None:
     _clear_cookies()
 
 
-def _run_with_backup(proxy, backup, action):
-    """Runs action(proxy) and returns (result, used_direct).
+def _run_with_backup(proxy, backup, action, second=None):
+    """Runs action(proxy) and returns (result, route).
 
-    With the backup route enabled, a failed request through the proxy is
-    retried once without the proxy. Local filters still apply to the retry.
-    After the direct retry works, the next few requests try the direct backup
-    route first, then check the proxy again.
+    route is None when the first proxy worked (or no proxy is on), "second"
+    when the optional second proxy worked, and "direct" when the direct
+    backup route worked. When the first proxy fails, the request is tried
+    through the second proxy if one is set, and then directly when the
+    backup route is on. Local filters still apply to every try. After the
+    direct retry works, the next few requests try the direct backup route
+    first, then check the proxy again.
     """
     if not proxy:
-        return action(None), False
+        return action(None), None
+    use_second = second if second and second != proxy else None
     direct_first = backup and _take_direct_first()
     direct_problem = None
     if direct_first:
@@ -390,23 +414,42 @@ def _run_with_backup(proxy, backup, action):
                 raise
             direct_problem = problem
         else:
-            return result, True
+            return result, "direct"
     try:
         result = action(proxy)
     except RequestProblem as problem:
         if problem.status < 500:
             raise
+        second_problem = None
+        if use_second is not None:
+            try:
+                result = action(use_second)
+            except RequestProblem as second_failure:
+                if second_failure.status < 500:
+                    raise
+                second_problem = second_failure
+            else:
+                _remember_route(direct_first, False)
+                return result, "second"
+        second_note = (
+            ""
+            if second_problem is None
+            else " The second proxy also failed: " + second_problem.message
+        )
         if not backup:
             raise RequestProblem(
                 problem.status,
                 problem.reason,
-                problem.message + " Trackport did not connect directly.",
+                problem.message
+                + second_note
+                + " Trackport did not connect directly.",
             ) from problem
         if direct_problem is not None:
             raise RequestProblem(
                 problem.status,
                 problem.reason,
                 problem.message
+                + second_note
                 + " The direct backup route also failed: "
                 + direct_problem.message,
             ) from direct_problem
@@ -417,13 +460,14 @@ def _run_with_backup(proxy, backup, action):
                 problem.status,
                 problem.reason,
                 problem.message
+                + second_note
                 + " The direct backup route also failed: "
                 + direct_failure.message,
             ) from direct_failure
         _remember_route(False, True)
-        return result, True
+        return result, "direct"
     _remember_route(direct_first, False)
-    return result, False
+    return result, None
 
 
 def _require_category(filters: dict[str, set[str]], category: str) -> None:
@@ -1159,14 +1203,14 @@ def _make_handler(web_root: Path, cache_dir: Path):
             length: int,
             body=None,
             head: bool = False,
-            direct: bool = False,
+            route: str | None = None,
         ) -> None:
             self.send_response(status, reason)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(length))
             self.send_header("Connection", "close")
-            if direct:
-                self.send_header("X-Trackport-Route", "direct")
+            if route:
+                self.send_header("X-Trackport-Route", route)
             for name, value in SECURITY_HEADERS:
                 self.send_header(name, value)
             self.end_headers()
@@ -1319,19 +1363,23 @@ def _make_handler(web_root: Path, cache_dir: Path):
                 }:
                     raise RequestProblem(404, "Not Found", "Unknown action.")
                 proxy = parse_proxy(self.headers)
+                second = parse_second_proxy(self.headers)
                 backup = parse_backup_route(self.headers)
                 local_filters = parse_local_filters(self.headers)
                 cookies_on = parse_cookies(self.headers)
-                _note_proxy_settings(proxy)
+                _note_proxy_settings(proxy, second)
                 if proxy:
                     _require_domain_allowed(proxy["url"], local_filters)
+                if second:
+                    _require_domain_allowed(second["url"], local_filters)
 
                 if self.path == "/api/youtube-search":
                     cookies = _cookies_file(cookies_on)
-                    result, direct = _run_with_backup(
+                    result, route = _run_with_backup(
                         proxy,
                         backup,
                         lambda p: search_youtube(value, p, local_filters, cookies),
+                        second,
                     )
                     self._respond(
                         200,
@@ -1339,7 +1387,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         "application/x-ndjson; charset=utf-8",
                         len(result),
                         body=result,
-                        direct=direct,
+                        route=route,
                     )
                     return
 
@@ -1370,12 +1418,13 @@ def _make_handler(web_root: Path, cache_dir: Path):
                     return
 
                 if self.path == "/api/playlist-link":
-                    result, direct = _run_with_backup(
+                    result, route = _run_with_backup(
                         proxy,
                         backup,
                         lambda p: read_playlist_link(
                             value, p, cache_dir, local_filters, cookies_on
                         ),
+                        second,
                     )
                     self._respond(
                         200,
@@ -1383,7 +1432,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         "application/json; charset=utf-8",
                         len(result),
                         body=result,
-                        direct=direct,
+                        route=route,
                     )
                     return
 
@@ -1400,7 +1449,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                             "Bad Request",
                             "Enter a valid catalog URL.",
                         )
-                    result, direct = _run_with_backup(
+                    result, route = _run_with_backup(
                         proxy,
                         backup,
                         lambda p: _read_small_response(
@@ -1409,6 +1458,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                             cache_dir,
                             local_filters=local_filters,
                         ),
+                        second,
                     )
                     self._respond(
                         200,
@@ -1416,7 +1466,7 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         "application/json; charset=utf-8",
                         len(result),
                         body=result,
-                        direct=direct,
+                        route=route,
                     )
                     return
 
@@ -1459,14 +1509,14 @@ def _make_handler(web_root: Path, cache_dir: Path):
                         )
                         return path
 
-                path, direct = _run_with_backup(proxy, backup, fetch_audio)
+                path, route = _run_with_backup(proxy, backup, fetch_audio, second)
                 self._respond(
                     200,
                     "OK",
                     "application/octet-stream",
                     path.stat().st_size,
                     body=path,
-                    direct=direct,
+                    route=route,
                 )
             except RequestProblem as problem:
                 self._message(problem.status, problem.reason, problem.message)

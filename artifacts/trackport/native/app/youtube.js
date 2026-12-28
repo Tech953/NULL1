@@ -37,8 +37,9 @@ const YouTube = (() => {
       });
       if (results.length === 5) break;
     }
-    /* True when the search used the direct backup route. */
-    results.direct = response.headers.get("X-Trackport-Route") === "direct";
+    /* Route used when the first proxy failed: "direct" or "second". */
+    results.route = response.headers.get("X-Trackport-Route") || "";
+    results.direct = results.route === "direct";
     return results;
   }
 

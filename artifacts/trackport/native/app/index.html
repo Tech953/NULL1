@@ -174,6 +174,15 @@
             id="proxy-user" type="text" autocomplete="off">
           <label for="proxy-pass">Password <span class="optional">(optional)</span></label><input
             id="proxy-pass" type="password" autocomplete="off">
+          <label class="proxy-toggle"><input id="proxy-second-enabled" type="checkbox"> Use a second
+            proxy if the first proxy fails</label>
+          <label for="proxy-second-url">Second proxy URL</label><input id="proxy-second-url" type="text"
+            inputmode="url" placeholder="http://127.0.0.1:8081 or socks5://127.0.0.1:1080"
+            autocomplete="off">
+          <label for="proxy-second-user">Second proxy username <span class="optional">(optional)</span></label><input
+            id="proxy-second-user" type="text" autocomplete="off">
+          <label for="proxy-second-pass">Second proxy password <span class="optional">(optional)</span></label><input
+            id="proxy-second-pass" type="password" autocomplete="off">
           <label class="proxy-toggle"><input id="proxy-backup" type="checkbox"> Backup route: connect
             directly if the proxy or YouTube refuses a request</label>
           <div class="cookies-box">
@@ -202,6 +211,9 @@
           <p id="proxy-msg" role="status" class="feedback" hidden></p>
           <p class="hint">When enabled, catalog lookups, YouTube searches and audio downloads go through this proxy.
             When off, Trackport connects directly.</p>
+          <p class="hint">The second proxy is optional and off by default. When it is on and the first proxy fails,
+            Trackport tries the second proxy before the direct backup route, and the result shows “Second proxy used”.
+            It is used only when the first proxy is on. Test proxy and Check Tor use the first proxy only.</p>
           <p class="hint">The backup route is off by default. When it is on and the proxy fails or YouTube refuses a request,
             Trackport retries that request once without the proxy, and the result shows “Backup route: direct connection”.
             When the proxy download of a YouTube stream fails, Trackport resolves the stream again for the direct try.
@@ -276,7 +288,10 @@
       through the proxy; Test proxy checks the connection and reports how long the test took. When off,
       Trackport connects directly. Proxy details are stored only in this browser. The Backup route option
       is off by default: when you turn it on, Trackport retries a failed proxy request once without the
-      proxy and marks the result “Backup route: direct connection”. When a proxy download of a YouTube
+      proxy and marks the result “Backup route: direct connection”. The optional Second proxy is also off by
+      default: when it is on and the first proxy fails, Trackport tries the second proxy before the direct backup
+      route and marks the result “Second proxy used”. The second proxy is used only when the first proxy is on.
+      Test proxy and Check Tor use the first proxy only. When a proxy download of a YouTube
       stream fails, Trackport resolves the stream again for the direct try. Trackport also tries other
       YouTube clients when YouTube blocks one client, and remembers the client and route that worked
       for later requests. A change to the proxy URL, credentials, or on/off switch clears the route

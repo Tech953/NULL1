@@ -778,6 +778,236 @@ class TrackportServerTests(unittest.TestCase):
         server._note_proxy_settings(proxy_auth)
         self.assertEqual(try_route(proxy_auth), [True, False])
 
+    SECOND_PROXY = {
+        "url": "http://second.example:8080",
+        "request_url": "http://second.example:8080",
+    }
+
+    def test_second_proxy_header_is_validated(self):
+        self.assertIsNone(server.parse_second_proxy(email.message.Message()))
+        headers = email.message.Message()
+        headers.add_header("X-Proxy-Second-Enabled", "1")
+        headers.add_header("X-Proxy-Second-Url", "http://second.example:8080")
+        headers.add_header("X-Proxy-Second-User", "user@example")
+        headers.add_header("X-Proxy-Second-Pass", "p@ss:word")
+        self.assertEqual(
+            server.parse_second_proxy(headers),
+            {
+                "url": "http://second.example:8080",
+                "request_url": "http://user%40example:p%40ss%3Aword@second.example:8080",
+            },
+        )
+        for header, value in (
+            ("X-Proxy-Second-Enabled", "yes"),
+            ("X-Proxy-Second-Url", "http://user@second.example:8080"),
+            ("X-Proxy-Second-Url", "http://second.example:8080/path"),
+        ):
+            bad = email.message.Message()
+            bad.add_header("X-Proxy-Second-Enabled", "1")
+            bad.add_header("X-Proxy-Second-Url", "http://second.example:8080")
+            if bad.get(header):
+                bad.replace_header(header, value)
+            else:
+                bad.add_header(header, value)
+            with self.subTest(header=header, value=value):
+                with self.assertRaises(server.RequestProblem) as error:
+                    server.parse_second_proxy(bad)
+                self.assertEqual(error.exception.status, 400)
+
+    def test_second_proxy_is_tried_after_the_first_proxy_and_before_direct(self):
+        proxy = {
+            "url": "http://first.example:8080",
+            "request_url": "http://first.example:8080",
+        }
+        second = self.SECOND_PROXY
+        calls = []
+
+        def first_broken(p):
+            calls.append(None if p is None else p["url"])
+            if p is not None and p["url"] == proxy["url"]:
+                raise server.RequestProblem(
+                    502, "Blocked", "Blocked through the first proxy."
+                )
+            return "ok"
+
+        result, route = server._run_with_backup(proxy, False, first_broken, second)
+        self.assertEqual(result, "ok")
+        self.assertEqual(route, "second")
+        self.assertEqual(calls, [proxy["url"], second["url"]])
+
+        # Direct is not used when the second proxy works, even with backup on.
+        calls.clear()
+        result, route = server._run_with_backup(proxy, True, first_broken, second)
+        self.assertEqual(route, "second")
+        self.assertEqual(calls, [proxy["url"], second["url"]])
+
+        def both_broken(p):
+            calls.append(None if p is None else p["url"])
+            if p is not None:
+                raise server.RequestProblem(502, "Blocked", "Blocked through a proxy.")
+            return "ok"
+
+        # Both proxies fail, backup on: direct is the last try.
+        calls.clear()
+        result, route = server._run_with_backup(proxy, True, both_broken, second)
+        self.assertEqual(result, "ok")
+        self.assertEqual(route, "direct")
+        self.assertEqual(calls, [proxy["url"], second["url"], None])
+
+        # Both proxies fail, backup off: error and no direct try.
+        calls.clear()
+        with self.assertRaises(server.RequestProblem) as error:
+            server._run_with_backup(proxy, False, both_broken, second)
+        self.assertEqual(calls, [proxy["url"], second["url"]])
+        self.assertIn("second proxy also failed", error.exception.message)
+        self.assertIn("did not connect directly", error.exception.message)
+
+        # A client error on the first proxy is not retried through the second.
+        calls.clear()
+
+        def bad_input(p):
+            calls.append(p)
+            raise server.RequestProblem(400, "Bad Request", "Bad input.")
+
+        with self.assertRaises(server.RequestProblem):
+            server._run_with_backup(proxy, True, bad_input, second)
+        self.assertEqual(len(calls), 1)
+
+        # An identical second proxy is not tried twice.
+        calls.clear()
+        with self.assertRaises(server.RequestProblem):
+            server._run_with_backup(proxy, False, both_broken, dict(proxy))
+        self.assertEqual(calls, [proxy["url"]])
+
+    def test_route_memory_and_changed_second_proxy(self):
+        proxy = {
+            "url": "http://first.example:8080",
+            "request_url": "http://first.example:8080",
+        }
+        second = self.SECOND_PROXY
+        second_b = {
+            "url": "http://other.example:8080",
+            "request_url": "http://other.example:8080",
+        }
+        calls = []
+        phase = {"second_ok": False, "direct_ok": True}
+
+        def action(p):
+            calls.append(None if p is None else p["url"])
+            if p is not None and p["url"] == proxy["url"]:
+                raise server.RequestProblem(
+                    502, "Blocked", "Blocked through the first proxy."
+                )
+            if p is not None and not phase["second_ok"]:
+                raise server.RequestProblem(
+                    502, "Blocked", "Blocked through the second proxy."
+                )
+            if p is None and not phase["direct_ok"]:
+                raise server.RequestProblem(502, "Blocked", "Blocked directly.")
+            return "ok"
+
+        # First request: both proxies fail and the direct route works.
+        result, route = server._run_with_backup(proxy, True, action, second)
+        self.assertEqual(route, "direct")
+        self.assertEqual(calls, [proxy["url"], second["url"], None])
+        self.assertEqual(server._route_direct_skip, server.ROUTE_SKIP_LIMIT)
+
+        # Next request: direct first fails, then the first proxy fails and
+        # the second proxy works. That clears the direct-first memory.
+        calls.clear()
+        phase["second_ok"] = True
+        phase["direct_ok"] = False
+        result, route = server._run_with_backup(proxy, True, action, second)
+        self.assertEqual(route, "second")
+        self.assertEqual(calls, [None, proxy["url"], second["url"]])
+        self.assertEqual(server._route_direct_skip, 0)
+
+        # The proxy is tried first again, and the second proxy is not needed.
+        calls.clear()
+
+        def second_only_ok(p):
+            calls.append(None if p is None else p["url"])
+            if p is not None and p["url"] == proxy["url"]:
+                raise server.RequestProblem(
+                    502, "Blocked", "Blocked through the first proxy."
+                )
+            return "ok"
+
+        result, route = server._run_with_backup(proxy, True, second_only_ok, second)
+        self.assertEqual(route, "second")
+        self.assertEqual(calls, [proxy["url"], second["url"]])
+
+        # A change to the second proxy clears a remembered direct route.
+        calls.clear()
+
+        def direct_ok(p):
+            calls.append(p is not None)
+            if p:
+                raise server.RequestProblem(
+                    502, "Blocked", "Blocked through the first proxy."
+                )
+            return "ok"
+
+        server._note_proxy_settings(proxy, second)
+        calls.clear()
+        server._run_with_backup(proxy, True, direct_ok, second)
+        self.assertEqual(server._route_direct_skip, server.ROUTE_SKIP_LIMIT)
+        server._note_proxy_settings(proxy, second)
+        self.assertEqual(server._route_direct_skip, server.ROUTE_SKIP_LIMIT)
+        server._note_proxy_settings(proxy, second_b)
+        self.assertEqual(server._route_direct_skip, 0)
+
+    def test_loopback_routes_youtube_search_through_second_proxy(self):
+        seen = []
+
+        class FakeYDL:
+            def __init__(self, options):
+                self.options = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, *_args, **_kwargs):
+                seen.append(self.options.get("proxy"))
+                if self.options.get("proxy") == "http://first.example:8080":
+                    raise RuntimeError("blocked")
+                return {"entries": [{"id": "abcdefghijk", "title": "Song"}]}
+
+        fake_ytdlp = types.ModuleType("yt_dlp")
+        fake_ytdlp.YoutubeDL = FakeYDL
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as cache:
+            web_root = Path(root)
+            (web_root / "index.html").write_text("<!doctype html><title>Trackport</title>")
+            port = server.start_server(str(web_root), cache)
+            try:
+                with patch.dict(sys.modules, {"yt_dlp": fake_ytdlp}):
+                    request = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/youtube-search",
+                        data=b"song",
+                        method="POST",
+                        headers={
+                            "Origin": f"http://127.0.0.1:{port}",
+                            "X-Trackport": "1",
+                            "Content-Type": "text/plain",
+                            "X-Proxy-Enabled": "1",
+                            "X-Proxy-Url": "http://first.example:8080",
+                            "X-Proxy-Second-Enabled": "1",
+                            "X-Proxy-Second-Url": "http://second.example:8080",
+                        },
+                    )
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.headers["X-Trackport-Route"], "second")
+                        self.assertIn(b"abcdefghijk", response.read())
+                self.assertEqual(
+                    seen, ["http://first.example:8080", "http://second.example:8080"]
+                )
+            finally:
+                server.stop_server()
+
     def test_youtube_search_uses_backup_route_when_enabled(self):
         seen = []
 

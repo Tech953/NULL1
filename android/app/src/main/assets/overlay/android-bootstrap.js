@@ -8,6 +8,10 @@
     "proxyUrl",
     "proxyUsername",
     "proxyPassword",
+    "proxySecondEnabled",
+    "proxySecondUrl",
+    "proxySecondUsername",
+    "proxySecondPassword",
     "proxyBackup",
     "localProxyCategories",
     "localProxyBlockedDomains"

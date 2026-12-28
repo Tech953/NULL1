@@ -326,9 +326,10 @@
     groups.forEach((group, index) => {
       list.append(group.item);
     });
-    let done = 0, failed = 0, next = 0, usedDirect = false;
+    let done = 0, failed = 0, next = 0, usedDirect = false, usedSecond = false;
     const status = () => msg("playlist-review-msg", "Searched " + done + " of " + tracks.length +
       (failed ? " · " + failed + " failed" : "") +
+      (usedSecond ? " · second proxy used" : "") +
       (usedDirect ? " · backup route used (direct connection)" : "") +
       (done < tracks.length ? " · searching through Trackport’s server…" :
         ". Nothing is selected automatically; pick the matches you want."));
@@ -340,6 +341,7 @@
         try {
           const found = await YouTube.search(track, task.signal);
           if (found.direct) usedDirect = true;
+          if (found.route === "second") usedSecond = true;
           fillReviewGroup(group, track, found);
         } catch (err) {
           if (task.signal.aborted) return;
@@ -394,7 +396,7 @@
       task = new AbortController();
     autoTask = task;
     updatePlaylistTools();
-    let done = 0, failed = 0, missing = 0, next = 0, usedDirect = false;
+    let done = 0, failed = 0, missing = 0, next = 0, usedDirect = false, usedSecond = false;
     const matches = [];
     const progress = () => autoStatus(
       "Searching " + done + " of " + searches.length + " tracks; " +
@@ -409,6 +411,7 @@
         try {
           const results = await YouTube.search(track, task.signal);
           if (results.direct) usedDirect = true;
+          if (results.route === "second") usedSecond = true;
           if (results.length) matches.push({ index, track, match: results[0] });
           else missing++;
         } catch (error) {
@@ -453,6 +456,7 @@
       " no results.");
     if (failed) outcome.push(failed + (failed === 1 ? " search failed." : " searches failed."));
     if (usedDirect) outcome.push("Some searches used the backup route (direct connection).");
+    if (usedSecond) outcome.push("Some searches used the second proxy.");
     if (missing || failed) outcome.push("Those tracks remain selected.");
     if (remaining) outcome.push(remaining + " more remain selected for the next round.");
     autoStatus(
@@ -528,14 +532,16 @@
     submit.textContent = "Loading…";
     try {
       const r = await Transfer.webFetch("/api/playlist-link", value, task.signal);
-      const directRoute = r.headers.get("X-Trackport-Route") === "direct";
+      const route = r.headers.get("X-Trackport-Route");
+      const directRoute = route === "direct", secondRoute = route === "second";
       const parsed = await r.json();
       if (!parsed || !Array.isArray(parsed.playlists) || !parsed.playlists.length) {
         throw Error("No tracks were found. Check that the playlist is public.");
       }
       if (playlistLinkTask === task) {
         const note = [parsed.note || "",
-          directRoute ? "Loaded through the backup route (direct connection)." : ""]
+          directRoute ? "Loaded through the backup route (direct connection)." : "",
+          secondRoute ? "Loaded through the second proxy." : ""]
           .filter(Boolean).join(" ");
         showImportedPlaylist(parsed, parsed.playlists[0].name || parsed.provider, note);
       }
@@ -595,7 +601,8 @@
       msg("youtube-msg", "No matches found. Try another catalog link or search again.");
       return;
     }
-    msg("youtube-msg", (matches.direct ? "Backup route used: direct connection. " : "") +
+    msg("youtube-msg", (matches.direct ? "Backup route used: direct connection. " :
+        matches.route === "second" ? "Second proxy used. " : "") +
       "Choose a match to add it to the queue. Nothing is selected automatically.");
     for (const match of matches) {
       const row = element("li", "alt-result"),
@@ -866,6 +873,7 @@
     j.label = j.outName;
     j.state = "ready";
     if (j.sourceRoute === "direct") note += " · Backup route: direct connection";
+    else if (j.sourceRoute === "second") note += " · Second proxy used";
     j.note = note + " · " + duration(seconds);
     if (j.ref?.duration && Math.abs(seconds - j.ref.duration) > Math.max(5, j.ref.duration * .05)) j
       .note += " · Duration differs from the catalog (" + duration(j.ref.duration) +
@@ -979,6 +987,10 @@
     url: el("proxy-url"),
     user: el("proxy-user"),
     pass: el("proxy-pass"),
+    secondEnabled: el("proxy-second-enabled"),
+    secondUrl: el("proxy-second-url"),
+    secondUser: el("proxy-second-user"),
+    secondPass: el("proxy-second-pass"),
     backup: el("proxy-backup"),
     test: el("proxy-test")
   };
@@ -996,6 +1008,10 @@
     proxyEls.url.value = p.url;
     proxyEls.user.value = p.username;
     proxyEls.pass.value = p.password;
+    proxyEls.secondEnabled.checked = !!p.secondEnabled;
+    proxyEls.secondUrl.value = p.secondUrl || "";
+    proxyEls.secondUser.value = p.secondUsername || "";
+    proxyEls.secondPass.value = p.secondPassword || "";
     proxyEls.backup.checked = !!p.backup;
     for (const category of Proxy.filterCategories) {
       filterEls[category].checked = p.categories.includes(category);
@@ -1008,6 +1024,10 @@
       url: proxyEls.url.value.trim(),
       username: proxyEls.user.value,
       password: proxyEls.pass.value,
+      secondEnabled: proxyEls.secondEnabled.checked,
+      secondUrl: proxyEls.secondUrl.value.trim(),
+      secondUsername: proxyEls.secondUser.value,
+      secondPassword: proxyEls.secondPass.value,
       backup: proxyEls.backup.checked
     };
     /* Never save a broken proxy setting: an enabled proxy needs a valid URL
@@ -1017,7 +1037,12 @@
       msg("proxy-msg", "Enter a valid proxy URL (http://, https:// or socks5://).");
       return null;
     }
-    if (!Proxy.validCredentials(p.username, p.password)) {
+    if (p.secondEnabled && !Proxy.validUrl(p.secondUrl)) {
+      msg("proxy-msg", "Enter a valid second proxy URL (http://, https:// or socks5://).");
+      return null;
+    }
+    if (!Proxy.validCredentials(p.username, p.password) ||
+        !Proxy.validCredentials(p.secondUsername, p.secondPassword)) {
       msg("proxy-msg",
         "Check proxy credentials for spaces, quotes, backslashes, or a colon in the username.");
       return null;
@@ -1045,7 +1070,7 @@
     e.preventDefault();
     saveProxy();
   });
-  for (const key of ["enabled", "url", "user", "pass", "backup"]) {
+  for (const key of ["enabled", "url", "user", "pass", "secondEnabled", "secondUrl", "secondUser", "secondPass", "backup"]) {
     proxyEls[key].addEventListener("change", saveProxy);
   }
   for (const category of Proxy.filterCategories) {

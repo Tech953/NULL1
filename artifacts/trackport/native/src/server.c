@@ -15,6 +15,7 @@
 const char trackport_feature_markers[] =
     "X-Proxy-Enabled /api/proxy-test /api/youtube-search "
     "X-Trackport-Backup-Route X-Trackport-Route youtube:player_client "
+    "X-Proxy-Second-Enabled X-Proxy-Second-Url second proxy "
     "X-Trackport-Cookies /api/cookies Netscape cookies.txt";
 
 #define REQUEST_CAP 16384
@@ -87,13 +88,15 @@ static int lock_route(void) {
     }
     return 0;
 }
-static void note_proxy_settings(const struct Proxy *proxy) {
+static void note_proxy_settings(const struct Proxy *proxy,const struct Proxy *second) {
     char key[1024];
     const int on=proxy&&proxy->url;
     key[0]=0;
     if(on){
-        int n=format_text(key,sizeof(key),"%s\n%s\n%s",
-            proxy->url,proxy->user?proxy->user:"",proxy->pass?proxy->pass:"");
+        const struct Proxy *s=second&&second->url?second:NULL;
+        int n=format_text(key,sizeof(key),"%s\n%s\n%s\n%s\n%s\n%s",
+            proxy->url,proxy->user?proxy->user:"",proxy->pass?proxy->pass:"",
+            s?s->url:"",s&&s->user?s->user:"",s&&s->pass?s->pass:"");
         if(n<=0||n>=(int)sizeof(key))return;
     }
     if(!lock_route())return;
@@ -156,8 +159,13 @@ static int send_all(Conn c,const void *data,int n) {
     const char *p=data;
     while(n>0){int sent=send(c,p,n,0);if(sent<=0)return 0;p+=sent;n-=sent;}return 1;
 }
-static int headers(Conn c,int status,const char *reason,const char *type,int n,const char *codec,int direct) {
-    char h[1024];
+static int headers(Conn c,int status,const char *reason,const char *type,int n,const char *codec,const char *route) {
+    char h[1024],route_header[64];
+    route_header[0]=0;
+    if(route){
+        int rn=format_text(route_header,sizeof(route_header),"X-Trackport-Route: %s\r\n",route);
+        if(rn<=0||rn>=(int)sizeof(route_header))return 0;
+    }
     int len=format_text(h,sizeof(h),
         "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n%s"
         "Connection: close\r\n%sCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
@@ -165,12 +173,11 @@ static int headers(Conn c,int status,const char *reason,const char *type,int n,c
         "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; "
         "connect-src 'self'; worker-src 'self'; media-src 'self' blob:; img-src 'self' data:; "
         "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n",
-        status,reason,type,n,codec?"Content-Encoding: gzip\r\n":"",
-        direct?"X-Trackport-Route: direct\r\n":"");
+        status,reason,type,n,codec?"Content-Encoding: gzip\r\n":"",route_header);
     return len>0 && len<(int)sizeof(h) && send_all(c,h,len);
 }
 static void message(Conn c,int status,const char *reason,const char *text){
-    int n=(int)strlen(text);if(headers(c,status,reason,"text/plain; charset=utf-8",n,NULL,0))send_all(c,text,n);
+    int n=(int)strlen(text);if(headers(c,status,reason,"text/plain; charset=utf-8",n,NULL,NULL))send_all(c,text,n);
 }
 /* Only origin-form requests from this instance's exact loopback authority
    are accepted. A cross-origin form cannot set the custom action header. */
@@ -233,48 +240,59 @@ static int proxy_cred_ok(const char *s) {
 /* Reads the proxy headers into caller-owned buffers. Returns 1 on success
    (proxy.url is NULL when the proxy is not enabled) and 0 when the headers
    are malformed; callers reject the request in that case so a broken proxy
-   setting fails closed instead of fetching directly. */
-static int parse_proxy(const char *lines,struct Proxy *proxy,char *url,size_t urlCap,char *user,size_t userCap,char *pass,size_t passCap) {
-    char enabled[8];
-    int has=header_value(lines,"X-Proxy-Enabled",enabled,sizeof(enabled));
+   setting fails closed instead of fetching directly. prefix is "" for the
+   first proxy and "Second-" for the optional second proxy. */
+static int parse_proxy_headers(const char *lines,const char *prefix,struct Proxy *proxy,char *url,size_t urlCap,char *user,size_t userCap,char *pass,size_t passCap) {
+    char enabled_name[48],url_name[48],user_name[48],pass_name[48],enabled[8];
+    if(format_text(enabled_name,sizeof(enabled_name),"X-Proxy-%sEnabled",prefix)<=0||
+       format_text(url_name,sizeof(url_name),"X-Proxy-%sUrl",prefix)<=0||
+       format_text(user_name,sizeof(user_name),"X-Proxy-%sUser",prefix)<=0||
+       format_text(pass_name,sizeof(pass_name),"X-Proxy-%sPass",prefix)<=0)return 0;
+    int has=header_value(lines,enabled_name,enabled,sizeof(enabled));
     proxy->url=NULL;proxy->user=NULL;proxy->pass=NULL;
     if(has<0)return 0;
     if(has==0)return 1;
     if(strcmp(enabled,"1"))return 0;
-    if(header_value(lines,"X-Proxy-Url",url,urlCap)!=1||!proxy_url_ok(url))return 0;
-    if(header_value(lines,"X-Proxy-User",user,userCap)<0||
-       header_value(lines,"X-Proxy-Pass",pass,passCap)<0)return 0;
+    if(header_value(lines,url_name,url,urlCap)!=1||!proxy_url_ok(url))return 0;
+    if(header_value(lines,user_name,user,userCap)<0||
+       header_value(lines,pass_name,pass,passCap)<0)return 0;
     if(!proxy_cred_ok(user)||!proxy_cred_ok(pass)||strchr(user,':'))return 0;
     proxy->url=url;proxy->user=user;proxy->pass=pass;
     return 1;
 }
-static void send_staged(Conn c,FILE *file,int n,int catalog,int direct){
-    if(headers(c,200,"OK",catalog?"application/json":"application/octet-stream",n,NULL,direct)){
+static void send_staged(Conn c,FILE *file,int n,int catalog,const char *route){
+    if(headers(c,200,"OK",catalog?"application/json":"application/octet-stream",n,NULL,route)){
         char buffer[32768];int remaining=n;
         while(remaining>0){int count=remaining<(int)sizeof(buffer)?remaining:(int)sizeof(buffer);
             int got=(int)fread(buffer,1,count,file);if(!got||!send_all(c,buffer,got))break;remaining-=got;}
     }
     fclose(file);
 }
-static void file_response(Conn c,const char *url,int catalog,const struct Proxy *proxy,int backup){
+/* Route ids: 0 = direct, 1 = first proxy, 2 = second proxy. The second
+   proxy is tried only after the first proxy fails and before the direct
+   backup route. */
+static void file_response(Conn c,const char *url,int catalog,const struct Proxy *proxy,const struct Proxy *second,int backup){
     const int proxied=proxy&&proxy->url;
-    const int routes=1+(backup&&proxied?1:0);
-    /* Backup route: when explicitly enabled and the proxy attempt fails,
-       retry this request once without the proxy. After the direct retry
-       works, the next few requests try direct first (see remember_route). */
-    int order[2],count=0;
-    if(routes==2){
-        if(take_direct_first()){order[count++]=0;order[count++]=1;}
-        else{order[count++]=1;order[count++]=0;}
-    }else order[count++]=proxied?1:0;
+    const int second_on=proxied&&second&&second->url;
+    int order[3],count=0;
+    if(proxied){
+        if(backup&&take_direct_first()){
+            order[count++]=0;order[count++]=1;
+            if(second_on)order[count++]=2;
+        }else{
+            order[count++]=1;
+            if(second_on)order[count++]=2;
+            if(backup)order[count++]=0;
+        }
+    }else order[count++]=0;
     FILE *file=NULL;int n=0,http=0,reason=0,used_direct=0;
     for(int i=0;i<count;i++){
-        const struct Proxy *p=order[i]?proxy:NULL;
+        const struct Proxy *p=order[i]==1?proxy:order[i]==2?second:NULL;
         reason=fetch_file(c,url,catalog?JSON_LIMIT:AUDIO_LIMIT,catalog,p,&file,&n,&http);
         if(!reason){
-            used_direct=!order[i]&&proxied;
-            if(routes==2)remember_route(order[0]==0,used_direct);
-            send_staged(c,file,n,catalog,used_direct);
+            used_direct=order[i]==0&&proxied;
+            if(proxied)remember_route(order[0]==0,used_direct);
+            send_staged(c,file,n,catalog,used_direct?"direct":(order[i]==2?"second":NULL));
             return;
         }
         if(reason!=1||http==404||http==410||i+1>=count)break;
@@ -364,7 +382,7 @@ static int youtube_id(const char *raw,size_t n,char out[12]){
         out[i]=(char)ch;
     }out[11]=0;return 1;
 }
-static void youtube_search_response(Conn c,const char *query,const struct Proxy *proxy,int backup,const char *cookies){
+static void youtube_search_response(Conn c,const char *query,const struct Proxy *proxy,const struct Proxy *second,int backup,const char *cookies){
     size_t query_len=strlen(query);
     if(!query_len||query_len>700){message(c,400,"Bad Request","Enter a track title to search YouTube.");return;}
     for(const unsigned char *p=(const unsigned char *)query;*p;p++){
@@ -372,33 +390,41 @@ static void youtube_search_response(Conn c,const char *query,const struct Proxy 
     }
     char *raw=malloc(1024*1024+1);char *safe=malloc(128*1024);
     if(!raw||!safe){free(raw);free(safe);message(c,507,"Temp File Error","Not enough memory to prepare the YouTube search.");return;}
-    /* Backup route: when explicitly enabled, a failed proxy search runs
-       once without the proxy. After that works, later searches try direct
-       first for a few requests (see take_direct_first). */
+    /* Route order: first proxy, then the optional second proxy, then the
+       direct backup route when it is on. After a direct success, later
+       searches try direct first for a few requests (see take_direct_first). */
     const int proxied=proxy&&proxy->url;
+    const int second_on=proxied&&second&&second->url;
     const int backup_on=backup&&proxied;
     const int direct_first=backup_on&&take_direct_first();
-    size_t raw_len=0;int result,direct=0,retried=0;
-    if(direct_first){
-        result=ytdlp_search(query,NULL,cookies,raw,1024*1024+1,&raw_len);
-        if(!result)direct=1;
-        else if(result==2){
-            retried=1;raw_len=0;result=ytdlp_search(query,proxy,cookies,raw,1024*1024+1,&raw_len);
+    const struct Proxy *routes[3];const char *labels[3];int route_count=0;
+    if(proxied){
+        if(direct_first){routes[route_count]=NULL;labels[route_count]="direct";route_count++;}
+        routes[route_count]=proxy;labels[route_count]=NULL;route_count++;
+        if(second_on){routes[route_count]=second;labels[route_count]="second";route_count++;}
+        if(!direct_first&&backup_on){routes[route_count]=NULL;labels[route_count]="direct";route_count++;}
+    }else{routes[route_count]=NULL;labels[route_count]=NULL;route_count=1;}
+    size_t raw_len=0;int result=2,used_direct=0;const char *route=NULL;
+    for(int attempt=0;attempt<route_count;attempt++){
+        raw_len=0;
+        result=ytdlp_search(query,routes[attempt],cookies,raw,1024*1024+1,&raw_len);
+        if(!result){
+            route=labels[attempt];
+            used_direct=route&&!strcmp(route,"direct");
+            break;
         }
-    }else{
-        result=ytdlp_search(query,proxy,cookies,raw,1024*1024+1,&raw_len);
-        if(result==2&&backup_on){
-            retried=1;raw_len=0;result=ytdlp_search(query,NULL,cookies,raw,1024*1024+1,&raw_len);direct=!result;
-        }
+        if(result!=2||attempt+1>=route_count)break;
     }
-    if(backup_on)remember_route(direct_first,direct);
+    if(proxied)remember_route(direct_first,used_direct);
     if(result){
         free(raw);free(safe);
         if(result==1)message(c,503,"yt-dlp Required","yt-dlp was not found on PATH. Install yt-dlp to search or download YouTube matches.");
         else if(result==3)message(c,502,"Search Too Large","The YouTube search response exceeded its size limit.");
         else if(result==4)message(c,507,"Temp File Error","A temporary file could not be created or read.");
-        else if(proxy&&proxy->url&&retried)message(c,502,"YouTube Search Failed","YouTube search failed through the configured proxy and the direct backup route.");
-        else if(proxy&&proxy->url)message(c,502,"Proxy Search Failed","YouTube search failed through the configured proxy. Trackport did not connect directly.");
+        else if(proxied&&backup_on&&second_on)message(c,502,"YouTube Search Failed","YouTube search failed through the configured proxy, the second proxy and the direct backup route.");
+        else if(proxied&&backup_on)message(c,502,"YouTube Search Failed","YouTube search failed through the configured proxy and the direct backup route.");
+        else if(proxied&&second_on)message(c,502,"YouTube Search Failed","YouTube search failed through the configured proxy and the second proxy. Trackport did not connect directly.");
+        else if(proxied)message(c,502,"Proxy Search Failed","YouTube search failed through the configured proxy. Trackport did not connect directly.");
         else message(c,502,"YouTube Search Failed","YouTube search failed. Check yt-dlp and the network connection, then retry.");
         return;
     }
@@ -426,41 +452,44 @@ static void youtube_search_response(Conn c,const char *query,const struct Proxy 
     }
     free(raw);
     if(!used){free(safe);message(c,200,"OK","");return;}
-    if(headers(c,200,"OK","application/x-ndjson; charset=utf-8",(int)used,NULL,direct))send_all(c,safe,(int)used);
+    if(headers(c,200,"OK","application/x-ndjson; charset=utf-8",(int)used,NULL,route))send_all(c,safe,(int)used);
     free(safe);
 }
-static void youtube_audio_response(Conn c,const char *watch_url,const struct Proxy *proxy,int backup,const char *cookies){
+static void youtube_audio_response(Conn c,const char *watch_url,const struct Proxy *proxy,const struct Proxy *second,int backup,const char *cookies){
     char *stream=malloc(URL_CAP+1);if(!stream){message(c,507,"Temp File Error","Not enough memory to resolve the YouTube audio.");return;}
     const int proxied=proxy&&proxy->url;
-    /* Backup route: with the option on, a failed proxy request runs again
-       without the proxy. A stream that the proxy resolved is resolved again
-       on that second try, since YouTube ties a stream URL to the address
-       that asked for it. */
-    const int routes=1+(backup&&proxied?1:0);
-    int order[2],count=0;
-    if(routes==2){
-        if(take_direct_first()){order[count++]=0;order[count++]=1;}
-        else{order[count++]=1;order[count++]=0;}
-    }else order[count++]=proxied?1:0;
-    int direct=0,result=2,reason=0,http=0,n=0;
+    const int second_on=proxied&&second&&second->url;
+    const int backup_on=backup&&proxied;
+    /* Route order: first proxy, optional second proxy, then the direct backup
+       route when it is on. Each try resolves the stream again for its own
+       route, since YouTube ties a stream URL to the address that asked. */
+    const int direct_first=backup_on&&take_direct_first();
+    const struct Proxy *routes[3];const char *labels[3];int route_count=0;
+    if(proxied){
+        if(direct_first){routes[route_count]=NULL;labels[route_count]="direct";route_count++;}
+        routes[route_count]=proxy;labels[route_count]=NULL;route_count++;
+        if(second_on){routes[route_count]=second;labels[route_count]="second";route_count++;}
+        if(!direct_first&&backup_on){routes[route_count]=NULL;labels[route_count]="direct";route_count++;}
+    }else{routes[route_count]=NULL;labels[route_count]=NULL;route_count=1;}
+    int used_direct=0,result=2,reason=0,http=0,n=0;
     FILE *file=NULL;
-    for(int attempt=0;attempt<count;attempt++){
-        const struct Proxy *p=order[attempt]?proxy:NULL;
+    for(int attempt=0;attempt<route_count;attempt++){
+        const struct Proxy *p=routes[attempt];const char *label=labels[attempt];
         size_t length=0;stream[0]=0;
         result=ytdlp_resolve(watch_url,p,cookies,stream,URL_CAP+1,&length);
         if(result){
-            if(result==2&&attempt+1<count)continue;
+            if(result==2&&attempt+1<route_count)continue;
             break;
         }
         if(!valid_url(stream,0)){result=5;break;}
         reason=fetch_file(c,stream,AUDIO_LIMIT,0,p,&file,&n,&http);
         if(!reason){
-            direct=!order[attempt]&&proxied;
-            if(routes==2)remember_route(order[0]==0,direct);
-            send_staged(c,file,n,0,direct);
+            used_direct=label&&!strcmp(label,"direct");
+            if(proxied)remember_route(direct_first,used_direct);
+            send_staged(c,file,n,0,label);
             free(stream);return;
         }
-        if(reason==1&&http!=404&&http!=410&&attempt+1<count)continue;
+        if(reason==1&&http!=404&&http!=410&&attempt+1<route_count)continue;
         break;
     }
     free(stream);
@@ -478,7 +507,9 @@ static void youtube_audio_response(Conn c,const char *watch_url,const struct Pro
         else if(http==206)message(c,502,"Partial Source","The source only returned a partial recording.");
         else message(c,502,"Incomplete Transfer","The source did not return a complete download. Check the connection and retry.");
     }
+    else if(proxied&&backup&&second_on)message(c,502,"YouTube Resolution Failed","YouTube stream resolution failed through the configured proxy, the second proxy and the direct backup route.");
     else if(proxied&&backup)message(c,502,"YouTube Resolution Failed","YouTube stream resolution failed through the configured proxy and the direct backup route.");
+    else if(proxied&&second_on)message(c,502,"Proxy Resolution Failed","YouTube stream resolution failed through the configured proxy and the second proxy. Trackport did not connect directly.");
     else if(proxied)message(c,502,"Proxy Resolution Failed","YouTube stream resolution failed through the configured proxy. Trackport did not connect directly.");
     else message(c,502,"YouTube Resolution Failed","yt-dlp could not resolve this YouTube match. Choose another result or retry.");
 }
@@ -501,7 +532,7 @@ static void serve(Conn c){
         const char *route=!strcmp(path,"/")?"/index.html":path;
         for(int i=0;i<asset_count;i++){
             const struct Asset *a=&assets[i];
-            if(!strcmp(route,a->route)){if(headers(c,200,"OK",a->mime,a->size,"gzip",0)&&!strcmp(method,"GET"))send_all(c,a->data,a->size);return;}
+            if(!strcmp(route,a->route)){if(headers(c,200,"OK",a->mime,a->size,"gzip",NULL)&&!strcmp(method,"GET"))send_all(c,a->data,a->size);return;}
         }message(c,404,"Not Found","This page could not be found.");return;
     }
     if(strcmp(method,"POST")){message(c,405,"Method Not Allowed","Unsupported request method.");return;}
@@ -552,11 +583,15 @@ static void serve(Conn c){
     const int test=!strcmp(path,"/api/proxy-test");
     const int youtube_search=!strcmp(path,"/api/youtube-search");
     if(!catalog&&!test&&!youtube_search&&strcmp(path,"/api/audio")){message(c,404,"Not Found","Unknown action.");return;}
-    struct Proxy proxy;char proxyUrl[512],proxyUser[128],proxyPass[128];
-        if(!parse_proxy(lines,&proxy,proxyUrl,sizeof(proxyUrl),proxyUser,sizeof(proxyUser),proxyPass,sizeof(proxyPass))){
+    struct Proxy proxy,second;char proxyUrl[512],proxyUser[128],proxyPass[128];
+    char secondUrl[512],secondUser[128],secondPass[128];
+    if(!parse_proxy_headers(lines,"", &proxy,proxyUrl,sizeof(proxyUrl),proxyUser,sizeof(proxyUser),proxyPass,sizeof(proxyPass))){
         message(c,400,"Bad Request","Invalid proxy setting.");return;
     }
-    note_proxy_settings(&proxy);
+    if(!parse_proxy_headers(lines,"Second-", &second,secondUrl,sizeof(secondUrl),secondUser,sizeof(secondUser),secondPass,sizeof(secondPass))){
+        message(c,400,"Bad Request","Invalid second proxy setting.");return;
+    }
+    note_proxy_settings(&proxy,&second);
     char backupHeader[16];int backupResult=header_value(lines,"X-Trackport-Backup-Route",backupHeader,sizeof(backupHeader));
     if(backupResult<0||(backupResult&&strcmp(backupHeader,"direct"))){
         message(c,400,"Bad Request","Invalid backup route setting.");return;}
@@ -571,7 +606,7 @@ static void serve(Conn c){
             if(!current_cookie_file(cookieFile,sizeof(cookieFile))){message(c,400,"Cookies Not Loaded","The cookies file is not loaded. Choose the cookies file again.");return;}
             cookie=cookieFile;
         }
-        youtube_search_response(c,url,&proxy,backup,cookie);return;
+        youtube_search_response(c,url,&proxy,&second,backup,cookie);return;
     }
     if(test){
         if(!proxy.url){message(c,400,"Bad Request","Enable the proxy first.");return;}
@@ -585,10 +620,10 @@ static void serve(Conn c){
             if(!current_cookie_file(cookieFile,sizeof(cookieFile))){message(c,400,"Cookies Not Loaded","The cookies file is not loaded. Choose the cookies file again.");return;}
             cookie=cookieFile;
         }
-        youtube_audio_response(c,url,&proxy,backup,cookie);return;
+        youtube_audio_response(c,url,&proxy,&second,backup,cookie);return;
     }
     if(!valid_url(url,catalog)){message(c,400,"Bad Request","Enter a valid direct HTTPS download URL, or use the Track link tab.");return;}
-    file_response(c,url,catalog,&proxy,backup);
+    file_response(c,url,catalog,&proxy,&second,backup);
 }
 static void handle(Conn c){serve(c);ADD(&workers,-1);}
 int main(int argc,char **argv){

@@ -94,6 +94,54 @@ assert.equal(withBackup.values.proxyBackup, "0");
 assert.equal(Object.hasOwn(withBackup.proxy.headers(), "X-Trackport-Backup-Route"), false);
 const desktopBackup = createProxy(false, { proxyBackup: "1" }).proxy;
 assert.equal(Object.hasOwn(desktopBackup.headers(), "X-Trackport-Backup-Route"), false);
+/* Second proxy: off by default, optional header when the first proxy is on. */
+const noSecond = createProxy(true, {
+  proxyEnabled: "1",
+  proxyUrl: "socks5h://127.0.0.1:9050"
+}).proxy;
+assert.equal(noSecond.current.secondEnabled, false);
+assert.equal(Object.hasOwn(noSecond.headers(), "X-Proxy-Second-Enabled"), false);
+const withSecond = createProxy(true, {
+  proxyEnabled: "1",
+  proxyUrl: "socks5h://127.0.0.1:9050",
+  proxySecondEnabled: "1",
+  proxySecondUrl: "http://127.0.0.1:8081",
+  proxySecondUsername: "user",
+  proxySecondPassword: "pass"
+});
+const secondHeaders = withSecond.proxy.headers();
+assert.equal(secondHeaders["X-Proxy-Second-Enabled"], "1");
+assert.equal(secondHeaders["X-Proxy-Second-Url"], "http://127.0.0.1:8081");
+assert.equal(secondHeaders["X-Proxy-Second-User"], "user");
+assert.equal(secondHeaders["X-Proxy-Second-Pass"], "pass");
+withSecond.proxy.save({ secondEnabled: false });
+assert.equal(withSecond.values.proxySecondEnabled, "0");
+assert.equal(withSecond.values.proxySecondUrl, "http://127.0.0.1:8081");
+assert.equal(Object.hasOwn(withSecond.proxy.headers(), "X-Proxy-Second-Enabled"), false);
+/* The second proxy is ignored while the first proxy is off. */
+const secondOnly = createProxy(true, {
+  proxySecondEnabled: "1",
+  proxySecondUrl: "http://127.0.0.1:8081"
+}).proxy;
+assert.equal(Object.hasOwn(secondOnly.headers(), "X-Proxy-Second-Enabled"), false);
+/* Broken saved second proxy settings are healed at launch. */
+const healedSecond = createProxy(true, {
+  proxyEnabled: "1",
+  proxyUrl: "socks5h://127.0.0.1:9050",
+  proxySecondEnabled: "1",
+  proxySecondUrl: "not a proxy url",
+  proxySecondUsername: "bad user",
+  proxySecondPassword: "bad pass"
+});
+assert.equal(healedSecond.proxy.current.secondEnabled, false);
+assert.equal(healedSecond.proxy.current.secondUsername, "");
+assert.equal(healedSecond.proxy.current.secondPassword, "");
+assert.deepEqual(Object.assign({}, healedSecond.proxy.headers()), {
+  "X-Trackport-Local-Filters": "1",
+  "X-Trackport-Allow-Categories": "catalog,youtube,audio",
+  "X-Proxy-Enabled": "1",
+  "X-Proxy-Url": "socks5h://127.0.0.1:9050"
+});
 /* Cookies: off by default, memory-only, optional header when loaded. */
 (async () => {
   const off = createProxy(true);

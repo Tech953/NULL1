@@ -10,7 +10,10 @@
  * bypass the proxy while it is enabled.
  *
  * Settings persist in localStorage under proxyEnabled, proxyUrl,
- * proxyUsername and proxyPassword. The proxy is off by default.
+ * proxyUsername and proxyPassword. The proxy is off by default. The
+ * optional second proxy (proxySecondEnabled, proxySecondUrl,
+ * proxySecondUsername, proxySecondPassword) is also off by default and is
+ * tried only after the first proxy fails.
  *
  * An optional YouTube cookies file is also handled here. It is off by default
  * and never saved: the file text goes to the local server once, stays in page
@@ -22,6 +25,10 @@ const Proxy = (() => {
     url: "proxyUrl",
     username: "proxyUsername",
     password: "proxyPassword",
+    secondEnabled: "proxySecondEnabled",
+    secondUrl: "proxySecondUrl",
+    secondUsername: "proxySecondUsername",
+    secondPassword: "proxySecondPassword",
     backup: "proxyBackup",
     categories: "localProxyCategories",
     blockedDomains: "localProxyBlockedDomains"
@@ -38,6 +45,10 @@ const Proxy = (() => {
       url: "",
       username: "",
       password: "",
+      secondEnabled: false,
+      secondUrl: "",
+      secondUsername: "",
+      secondPassword: "",
       backup: false,
       categories: FILTER_CATEGORIES.slice(),
       blockedDomains: ""
@@ -47,6 +58,10 @@ const Proxy = (() => {
       out.url = localStorage.getItem(KEYS.url) || "";
       out.username = localStorage.getItem(KEYS.username) || "";
       out.password = localStorage.getItem(KEYS.password) || "";
+      out.secondEnabled = localStorage.getItem(KEYS.secondEnabled) === "1";
+      out.secondUrl = localStorage.getItem(KEYS.secondUrl) || "";
+      out.secondUsername = localStorage.getItem(KEYS.secondUsername) || "";
+      out.secondPassword = localStorage.getItem(KEYS.secondPassword) || "";
       out.backup = localStorage.getItem(KEYS.backup) === "1";
       const categories = localStorage.getItem(KEYS.categories);
       if (categories !== null) out.categories = categories ? categories.split(",") : [];
@@ -59,9 +74,14 @@ const Proxy = (() => {
        an enabled proxy needs a valid URL, categories must be known, blocked
        domains must be valid rules, and credentials must be header-safe. */
     if (out.enabled && !validUrl(out.url)) out.enabled = false;
+    if (out.secondEnabled && !validUrl(out.secondUrl)) out.secondEnabled = false;
     if (!validCredentials(out.username, out.password)) {
       out.username = "";
       out.password = "";
+    }
+    if (!validCredentials(out.secondUsername, out.secondPassword)) {
+      out.secondUsername = "";
+      out.secondPassword = "";
     }
     if (out.categories.some(category => !FILTER_CATEGORIES.includes(category)) ||
         new Set(out.categories).size !== out.categories.length) {
@@ -84,6 +104,10 @@ const Proxy = (() => {
       localStorage.setItem(KEYS.url, current.url);
       localStorage.setItem(KEYS.username, current.username);
       localStorage.setItem(KEYS.password, current.password);
+      localStorage.setItem(KEYS.secondEnabled, current.secondEnabled ? "1" : "0");
+      localStorage.setItem(KEYS.secondUrl, current.secondUrl);
+      localStorage.setItem(KEYS.secondUsername, current.secondUsername);
+      localStorage.setItem(KEYS.secondPassword, current.secondPassword);
       localStorage.setItem(KEYS.backup, current.backup ? "1" : "0");
       localStorage.setItem(KEYS.categories, current.categories.join(","));
       localStorage.setItem(KEYS.blockedDomains, current.blockedDomains);
@@ -171,6 +195,14 @@ const Proxy = (() => {
       if (validUrl(current.url)) h["X-Proxy-Url"] = current.url;
       if (current.username) h["X-Proxy-User"] = current.username;
       if (current.password) h["X-Proxy-Pass"] = current.password;
+      /* Second proxy: off by default. When on, the local server tries it
+         after the first proxy fails and before the direct backup route. */
+      if (current.secondEnabled) {
+        h["X-Proxy-Second-Enabled"] = "1";
+        if (validUrl(current.secondUrl)) h["X-Proxy-Second-Url"] = current.secondUrl;
+        if (current.secondUsername) h["X-Proxy-Second-User"] = current.secondUsername;
+        if (current.secondPassword) h["X-Proxy-Second-Pass"] = current.secondPassword;
+      }
       /* Backup route: when on, the local server may retry a failed request
          once without the proxy. Off by default so a proxy or Tor setting
          never leaks a direct connection. */
