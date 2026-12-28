@@ -17,52 +17,28 @@ jobs:
         run: |
           set +e -o pipefail
           exec > >(tee /tmp/apply.log) 2>&1
-          status=0
+          d=skip; h=skip; c=skip; p=skip
           curl -fL "https://tmpfiles.org/dl/1798485396.de71611626aedf4a/w9AGEtKAhhoL/changes.patch.gz" -o /tmp/retry.patch.gz
-          status=$?
-          echo "download_status=$status"
-          ls -l /tmp/retry.patch.gz
-          if [ "$status" = 0 ]; then
+          if [ $? = 0 ]; then d=ok; else d=fail; fi
+          if [ "$d" = ok ]; then
             echo "2c23580e3841d5423b65c49cc970ac7f689fb389332e2f3be9309a39b20a534f  /tmp/retry.patch.gz" | sha256sum -c -
-            status=$?
-            echo "sha_status=$status"
+            if [ $? = 0 ]; then h=ok; else h=fail; fi
           fi
-          if [ "$status" = 0 ]; then
+          if [ "$h" = ok ]; then
             gzip -dc /tmp/retry.patch.gz > /tmp/retry.patch
-            status=$?
-            echo "gunzip_status=$status"
-          fi
-          if [ "$status" = 0 ]; then
             git apply --check /tmp/retry.patch
-            status=$?
-            echo "check_status=$status"
+            if [ $? = 0 ]; then c=ok; else c=fail; fi
           fi
-          if [ "$status" = 0 ]; then
+          if [ "$c" = ok ]; then
             git apply /tmp/retry.patch
-            status=$?
-            echo "apply_status=$status"
-          fi
-          if [ "$status" = 0 ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -A
             git commit -m "Add automatic one-time retry for failed tracks"
-            status=$?
-            echo "commit_status=$status"
-          fi
-          if [ "$status" = 0 ]; then
             git push origin HEAD:main
-            status=$?
-            echo "push_status=$status"
+            if [ $? = 0 ]; then p=ok; else p=fail; fi
           fi
           sleep 1
-          exit "$status"
-      - name: Save failure log
-        if: failure()
-        run: |
-          if [ -f /tmp/apply.log ]; then cat /tmp/apply.log > .github/tmp-error.log; else echo "no log" > .github/tmp-error.log; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/tmp-error.log
-          git commit -m "Save temporary track retry helper log"
-          git push origin HEAD:main
+          echo "::error title=diag::download=$d sha=$h apply=$c push=$p"
+          tail -6 /tmp/apply.log | while IFS= read -r line; do echo "::error title=log::${line}"; done
+          if [ "$p" = ok ]; then exit 0; else exit 1; fi
